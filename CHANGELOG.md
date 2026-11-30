@@ -29,6 +29,14 @@ describe changes from this baseline after they are implemented and verified.
   falls back to stock Git. On macOS disk images, reading a freshly cloned file
   occasionally failed with an error macOS does not define ("Unknown error:
   999"), and three benchmark creates fell back to stock Git without sharing.
+- Creating a worktree in a repository with `worktree.useRelativePaths` set no
+  longer fails. While registering, `git worktree add` upgrades the repository
+  format to version 1 and records `extensions.relativeworktrees`; the
+  post-registration checkout recheck read that write as a policy change, so the
+  first creation in such a repository was left registered but empty, with its
+  staging retained. Later creations worked only because the format had already
+  migrated. The recheck now exempts those two registration writes, and any other
+  extension change still fails it. Issue #14.
 
 ## [0.6.0] — 2026-11-23
 

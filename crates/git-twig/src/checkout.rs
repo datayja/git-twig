@@ -403,12 +403,24 @@ impl<'a> Checkout<'a> {
 // Git legitimately adds branch.<name>.remote/merge/rebase during registration.
 // Those do not affect checkout bytes; branch-conditional includes were already
 // rejected by Configuration::parse. Keep all other keys in the recheck boundary.
+//
+// Registration also upgrades the repository format when worktree.useRelativePaths
+// is set: Git records core.repositoryformatversion=1 and
+// extensions.relativeworktrees=true so later worktrees can store relative gitdirs.
+// Neither write changes checkout bytes, and any other extension reaches the
+// recheck as its own key, so real policy changes still fail.
 fn checkout_config(bytes: &[u8]) -> Vec<u8> {
     bytes
         .split(|byte| *byte == 0)
-        .filter(|field| !field.is_empty() && !field.starts_with(b"branch."))
+        .filter(|field| !field.is_empty() && !registration_write(field))
         .flat_map(|field| field.iter().copied().chain(std::iter::once(0)))
         .collect()
+}
+
+fn registration_write(field: &[u8]) -> bool {
+    field.starts_with(b"branch.")
+        || field.starts_with(b"core.repositoryformatversion\n")
+        || field.starts_with(b"extensions.relativeworktrees\n")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -695,6 +707,21 @@ fn checked_output(output: Output) -> Result<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registration_writes_are_outside_the_recheck_boundary() {
+        let before = b"core.repositoryformatversion\n0\0core.autocrlf\ninput\0".as_slice();
+        let after = b"core.repositoryformatversion\n1\0extensions.relativeworktrees\ntrue\0\
+core.autocrlf\ninput\0branch.feature.remote\n.\0"
+            .as_slice();
+        assert_eq!(checkout_config(before), checkout_config(after));
+        // Any other extension still reaches the recheck, so the exemption is narrow.
+        let other = b"core.repositoryformatversion\n1\0extensions.relativeworktrees\ntrue\0\
+extensions.preciousobjects\ntrue\0"
+            .as_slice();
+        assert_ne!(checkout_config(after), checkout_config(other));
+    }
+
     #[test]
     fn absence_is_not_a_literal_attribute_state() -> Result<()> {
         let entries =

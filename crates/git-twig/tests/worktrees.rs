@@ -25,6 +25,8 @@ mod nonregular_coverage;
 mod index_freshness;
 #[path = "cases/partial_clones.rs"]
 mod partial_clones;
+#[path = "cases/repository_format.rs"]
+mod repository_format;
 
 #[cfg(unix)]
 #[path = "cases/safety_properties.rs"]
