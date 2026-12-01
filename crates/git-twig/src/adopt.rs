@@ -193,31 +193,86 @@ mod layout {
         time::{SystemTime, UNIX_EPOCH},
     };
 
+    fn submodule_worktree(cwd: &Path, common_dir: &Path) -> Result<PathBuf> {
+        for name in ["config.worktree", "config"] {
+            let file = common_dir.join(name);
+            if !file.is_file() {
+                continue;
+            }
+            let output = git(cwd)
+                .args(["config", "--file"])
+                .arg(&file)
+                .args(["--get", "core.worktree"])
+                .output()?;
+            if output.status.success() {
+                return crate::output_path(output.stdout);
+            }
+        }
+        bail!(
+            "main checkout must own its .git directory; external or symlinked Git metadata is unsupported"
+        )
+    }
+
     struct Repository {
         main: PathBuf,
+        common_dir: PathBuf,
+        submodule: bool,
         records: Vec<Registration>,
     }
     impl Repository {
         fn read(cwd: &Path) -> Result<Self> {
-            let records = registry::read(cwd)?;
+            let mut records = registry::read(cwd)?;
             let first = records.first().context("repository has no main checkout")?;
             ensure!(
                 !matches!(first.checkout, Checkout::Bare),
                 "bare repositories have no main checkout to adopt"
             );
-            let main = canonicalize(&first.path)?;
+            let first_path = canonicalize(&first.path)?;
+            if let Ok(meta) = fs::symlink_metadata(first_path.join(".git")) {
+                ensure!(
+                    meta.is_dir(),
+                    "main checkout must own its .git directory; external or symlinked Git metadata is unsupported"
+                );
+                let common_dir = first_path.join(".git");
+                return Ok(Self {
+                    main: first_path,
+                    common_dir,
+                    submodule: false,
+                    records,
+                });
+            }
+            let common_dir = canonicalize(crate::output_path(
+                crate::checked(git(cwd).args([
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                ]))?
+                .stdout,
+            )?)?;
             ensure!(
-                fs::symlink_metadata(main.join(".git"))?.is_dir(),
+                first_path == common_dir,
                 "main checkout must own its .git directory; external or symlinked Git metadata is unsupported"
             );
-            Ok(Self { main, records })
+            let worktree = submodule_worktree(cwd, &common_dir)?;
+            let main = canonicalize(common_dir.join(worktree))?;
+            ensure!(
+                fs::symlink_metadata(main.join(".git"))?.is_file(),
+                "submodule main checkout must have a .git file: {main:?}"
+            );
+            records[0].path = main.clone();
+            Ok(Self {
+                main,
+                common_dir,
+                submodule: true,
+                records,
+            })
         }
         fn recommended_root(&self, single: bool) -> Result<PathBuf> {
             let parent = self.main.parent().context("main checkout has no parent")?;
-            if self.main.file_name() == Some(OsStr::new("main")) {
+            if self.main.file_name() == Some(OsStr::new("main")) && !self.submodule {
                 return Ok(parent.into());
             }
-            if single {
+            if single || self.submodule {
                 let mut name = self
                     .main
                     .file_name()
@@ -310,7 +365,7 @@ mod layout {
         }
         Ok(path)
     }
-    fn ensure_repository_links(checkout: &Path, main: &Path) -> Result<()> {
+    fn ensure_repository_links(checkout: &Path, common_dir: &Path) -> Result<()> {
         let root = crate::output_path(
             crate::checked(git(checkout).args(["rev-parse", "--show-toplevel"]))?.stdout,
         )?;
@@ -323,13 +378,13 @@ mod layout {
             .stdout,
         )?;
         ensure!(
-            canonicalize(root)? == checkout && canonicalize(common)? == main.join(".git"),
+            canonicalize(root)? == checkout && canonicalize(common)? == common_dir,
             "registration points at another checkout/repository: {checkout:?}"
         );
         let git_dir = crate::output_path(
             crate::checked(git(checkout).args(["rev-parse", "--absolute-git-dir"]))?.stdout,
         )?;
-        for directory in [git_dir, main.join(".git")] {
+        for directory in [git_dir, common_dir.to_path_buf()] {
             for name in [
                 "index.lock",
                 "HEAD.lock",
@@ -346,14 +401,29 @@ mod layout {
         }
         Ok(())
     }
-    fn ensure_relocatable(from: &Path) -> Result<()> {
-        let core = git(from)
-            .args(["config", "--get", "core.worktree"])
-            .output()?;
-        ensure!(
-            core.status.code() == Some(1),
-            "checkout has core.worktree configuration; relocation is unsupported: {from:?}"
-        );
+    fn ensure_relocatable(from: &Path, submodule_linked: bool) -> Result<()> {
+        if submodule_linked {
+            let enabled = git(from)
+                .args(["config", "--bool", "--get", "extensions.worktreeConfig"])
+                .output()?;
+            if enabled.status.success() && enabled.stdout.trim_ascii() == b"true" {
+                let core = git(from)
+                    .args(["config", "--worktree", "--get", "core.worktree"])
+                    .output()?;
+                ensure!(
+                    core.status.code() == Some(1),
+                    "checkout has core.worktree configuration; relocation is unsupported: {from:?}"
+                );
+            }
+        } else {
+            let core = git(from)
+                .args(["config", "--get", "core.worktree"])
+                .output()?;
+            ensure!(
+                core.status.code() == Some(1),
+                "checkout has core.worktree configuration; relocation is unsupported: {from:?}"
+            );
+        }
         let tracked = crate::checked(git(from).args(["ls-files", "--stage", "-z"]))?;
         ensure!(
             !tracked
@@ -405,7 +475,14 @@ mod layout {
                     "locked, prunable or unknown registration: {:?}; resolve it explicitly first",
                     record.path
                 );
-                ensure_repository_links(&from, &repository.main)?;
+                ensure_repository_links(&from, &repository.common_dir)?;
+                if i == 0 && repository.submodule {
+                    ensure!(
+                        selected.is_none_or(|p| p != from),
+                        "submodule main checkout cannot be relocated: {from:?}"
+                    );
+                    continue;
+                }
                 let chosen = selected.is_none_or(|p| p == from);
                 if !chosen {
                     continue;
@@ -492,7 +569,10 @@ mod layout {
                     "destination already exists: {:?}",
                     moving.to
                 );
-                ensure_relocatable(&moving.from)?;
+                ensure_relocatable(
+                    &moving.from,
+                    repository.submodule && moving.from != repository.main,
+                )?;
                 for record in &repository.records {
                     if record.path != moving.from && record.path.starts_with(&moving.from) {
                         ensure!(
@@ -662,7 +742,7 @@ mod layout {
         }
         let lock = crate::lock_registration(&plan.repository.main)?;
         ensure!(
-            registry::read(&plan.repository.main)? == plan.repository.records,
+            Repository::read(&plan.repository.main)?.records == plan.repository.records,
             "registration changed after preview; rerun adopt"
         );
         for m in &plan.moves {

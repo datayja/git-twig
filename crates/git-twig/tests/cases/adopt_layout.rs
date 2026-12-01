@@ -593,3 +593,144 @@ fn the_twig_folder_must_be_private_and_keeps_other_journals() -> Result<()> {
     assert_eq!(fs::read(kept.join("journal.nul"))?, b"earlier failure");
     Ok(())
 }
+
+#[test]
+fn adopts_linked_worktrees_of_a_git_submodule_and_keeps_main_in_place() -> Result<()> {
+    let f = Fixture::new()?;
+    if !relocation_available_or_refusal_verified(&f)? {
+        return Ok(());
+    }
+    let superproject = f.root.join("super");
+    fs::create_dir(&superproject)?;
+    git(&superproject, &["init", "-q"])?;
+    git(&superproject, &["config", "user.name", "Test"])?;
+    git(&superproject, &["config", "user.email", "test@example.com"])?;
+    git(
+        &superproject,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            f.source.to_str().unwrap(),
+            "repos/sub",
+        ],
+    )?;
+    let submodule = superproject.join("repos/sub");
+    assert!(fs::symlink_metadata(submodule.join(".git"))?.is_file());
+
+    let wt_root = f.root.join("wt");
+    fs::create_dir(&wt_root)?;
+    let original_wt = wt_root.join("sub-feat");
+    git(
+        &submodule,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat/sub",
+            original_wt.to_str().unwrap(),
+            "HEAD",
+        ],
+    )?;
+    fs::write(original_wt.join("untracked.txt"), "keep me")?;
+    let before = files(&original_wt)?;
+    let before_index = index(&original_wt)?;
+
+    // Explicitly targeting the submodule main checkout must be refused.
+    let refused = apply(&submodule, &wt_root, Some(&submodule))?;
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("submodule main checkout"),
+        "{refused:?}"
+    );
+
+    #[cfg(target_os = "macos")]
+    let old_inode = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(original_wt.join("hello.txt"))?.ino()
+    };
+
+    #[cfg(target_os = "macos")]
+    let output = checked(twig(
+        &submodule,
+        &[
+            "adopt",
+            "--compact",
+            "--offline",
+            "--yes",
+            "--worktrees-dir",
+            wt_root.to_str().unwrap(),
+        ],
+    )?)?;
+    #[cfg(not(target_os = "macos"))]
+    let output = checked(apply(&submodule, &wt_root, None)?)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert!(stdout.contains("Layout adopted."), "{stdout}");
+    assert!(submodule.join(".git").is_file());
+    let adopted = wt_root.join("feat-sub");
+    assert!(!original_wt.exists());
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(files(&adopted)?, before);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = before;
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(fs::read(adopted.join("hello.txt"))?, b"hello\n");
+        assert_ne!(fs::metadata(adopted.join("hello.txt"))?.ino(), old_inode);
+        assert!(
+            stdout.contains("are now clones of main"),
+            "expected compaction output: {stdout}"
+        );
+    }
+    assert_eq!(index(&adopted)?, before_index);
+    assert_eq!(fs::read(adopted.join("untracked.txt"))?, b"keep me");
+    assert!(twig_state(submodule.parent().unwrap())?.is_empty());
+
+    // Submodules with extensions.worktreeConfig store core.worktree in config.worktree.
+    let common_dir = PathBuf::from(
+        String::from_utf8(
+            git(
+                &submodule,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )?
+            .stdout,
+        )?
+        .trim(),
+    );
+    let worktree_val = String::from_utf8(
+        git(&submodule, &["config", "--local", "--get", "core.worktree"])?.stdout,
+    )?;
+    git(&submodule, &["config", "extensions.worktreeConfig", "true"])?;
+    git(&submodule, &["config", "--unset", "core.worktree"])?;
+    git(
+        &submodule,
+        &[
+            "config",
+            "--file",
+            common_dir.join("config.worktree").to_str().unwrap(),
+            "core.worktree",
+            worktree_val.trim(),
+        ],
+    )?;
+    let wt2 = wt_root.join("sub-feat2");
+    git(
+        &submodule,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat/sub2",
+            wt2.to_str().unwrap(),
+            "HEAD",
+        ],
+    )?;
+    let out2 = checked(twig(&adopted, &["adopt", "--yes"])?)?;
+    assert!(
+        String::from_utf8_lossy(&out2.stdout).contains("Layout adopted."),
+        "{out2:?}"
+    );
+    assert!(wt_root.join("feat-sub2").is_dir());
+    Ok(())
+}
