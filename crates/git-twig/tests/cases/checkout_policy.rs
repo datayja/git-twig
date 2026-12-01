@@ -712,10 +712,9 @@ fn failing_filters_run_once_through_stock_git_and_retain_failure() -> Result<()>
     assert!(!String::from_utf8_lossy(&output.stderr).contains("CoW: verified"));
     assert_eq!(fs::read_to_string(marker)?, "call\n");
     assert_eq!(fs::read(f.source.join("hello.txt"))?, LF);
-    // Staging exists only where Twig got as far as preparing one.
-    if cow_available(&f)? {
-        assert!(!f.stages()?.is_empty());
-    }
+    // Falling back to Git removes the staging Twig had prepared: nothing was
+    // registered and nothing refers to it, whatever Git then does.
+    assert!(f.stages()?.is_empty());
     Ok(())
 }
 

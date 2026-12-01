@@ -67,10 +67,13 @@ fn run_request(cwd: &Path, args: &[OsString], staging: &mut staging::Staging) ->
     if let Some(request) = AddRequest::parse(args) {
         signals::defer();
         match prepare(cwd, &request, staging) {
-            Ok(prepared) => return install(cwd, args, &request, prepared),
+            Ok(prepared) => return install(cwd, args, &request, prepared, staging),
             Err(error) => {
                 ensure!(signals::resume().is_none(), "interrupted before fallback");
                 trace(&format!("stock Git: {error:#}"));
+                // Nothing was registered and nothing refers to this staging:
+                // free it before Git writes its own checkout, whatever Git does.
+                staging.cleanup("falling back to stock Git");
             }
         }
     } else if args.first().is_some_and(|arg| arg == "add") {
@@ -92,7 +95,11 @@ fn stock(cwd: &Path, args: &[OsString]) -> Result<i32> {
 
 fn trace(message: &str) {
     if env::var_os("TWIG_TRACE").is_some() {
-        eprintln!("git-twig: {message}");
+        // Prefix every line: a delegation reason may quote Git's own
+        // multi-line error, which must not read as this command's.
+        for line in message.trim_end().lines() {
+            eprintln!("git-twig: {line}");
+        }
     }
 }
 
@@ -147,15 +154,18 @@ impl AddRequest {
 }
 
 fn resolve_commit(root: &Path, revision: &OsString) -> Result<String> {
-    text(
-        checked(
-            git(root)
-                .arg("rev-parse")
-                .arg("--verify")
-                .arg(format!("{}^{{commit}}", revision.to_string_lossy())),
-        )?
-        .stdout,
-    )
+    Ok(resolve_commit_noting(root, revision)?.0)
+}
+
+/// The commit, and Git's warnings while naming it, such as an ambiguous refname.
+fn resolve_commit_noting(root: &Path, revision: &OsString) -> Result<(String, Vec<u8>)> {
+    let output = checked(
+        git(root)
+            .arg("rev-parse")
+            .arg("--verify")
+            .arg(format!("{}^{{commit}}", revision.to_string_lossy())),
+    )?;
+    Ok((text(output.stdout)?, output.stderr))
 }
 
 struct Prepared {
@@ -163,6 +173,9 @@ struct Prepared {
     destination: PathBuf,
     stage: PathBuf,
     commit: String,
+    /// What Git said resolving the revision. Detached registration names the
+    /// commit, so Git cannot repeat it; stock `git worktree add` would.
+    warnings: Vec<u8>,
     entries: Vec<Entry>,
     policy: checkout::Policy,
 }
@@ -188,7 +201,7 @@ fn prepare(cwd: &Path, request: &AddRequest, staging: &mut staging::Staging) -> 
         );
     }
     let root = output_path(checked(git(cwd).args(["rev-parse", "--show-toplevel"]))?.stdout)?;
-    let commit = resolve_commit(&root, &request.revision)?;
+    let (commit, warnings) = resolve_commit_noting(&root, &request.revision)?;
     if let Some(branch) = &request.branch {
         ensure_new_branch(&root, branch)?;
     }
@@ -230,6 +243,15 @@ fn prepare(cwd: &Path, request: &AddRequest, staging: &mut staging::Staging) -> 
         .args(["config", "--get-regexp", r"^hook\..*\.event$"])
         .output()?;
     let hooks = root.join(hook);
+    // Git runs configured hooks through its own runner, with the new
+    // worktree's GIT_DIR exported; `git worktree add` runs them without it.
+    ensure!(
+        !configured_hooks
+            .stdout
+            .split(|byte| byte.is_ascii_whitespace())
+            .any(|word| word == b"post-checkout"),
+        "configured post-checkout hooks require stock Git"
+    );
     for event in ["reference-transaction", "post-index-change"] {
         let configured = configured_hooks
             .stdout
@@ -295,6 +317,7 @@ fn prepare(cwd: &Path, request: &AddRequest, staging: &mut staging::Staging) -> 
         destination,
         stage,
         commit,
+        warnings,
         entries,
         policy,
     })
@@ -318,7 +341,13 @@ fn ensure_new_branch(root: &Path, branch: &OsString) -> Result<()> {
     Ok(())
 }
 
-fn install(cwd: &Path, args: &[OsString], request: &AddRequest, prepared: Prepared) -> Result<i32> {
+fn install(
+    cwd: &Path,
+    args: &[OsString],
+    request: &AddRequest,
+    prepared: Prepared,
+    staging: &mut staging::Staging,
+) -> Result<i32> {
     // Git enumerates peer worktree metadata while registering. Serialize Twig registrars
     // so none observes a peer between mkdir and writing commondir/HEAD.
     let registration_lock = lock_registration(&prepared.root)?;
@@ -337,6 +366,8 @@ fn install(cwd: &Path, args: &[OsString], request: &AddRequest, prepared: Prepar
     let mut register = git(cwd);
     register.args(["worktree", "add", "--no-checkout"]);
     if request.detach {
+        use std::io::Write;
+        let _ = std::io::stderr().write_all(&prepared.warnings);
         register
             .arg("--detach")
             .arg(&request.destination)
@@ -350,6 +381,7 @@ fn install(cwd: &Path, args: &[OsString], request: &AddRequest, prepared: Prepar
     } else {
         drop(registration_lock);
         trace("stock Git: requested revision moved during native preparation");
+        staging.cleanup("falling back to stock Git");
         return stock(cwd, args);
     }
     #[cfg(target_os = "macos")]
@@ -361,6 +393,12 @@ fn install(cwd: &Path, args: &[OsString], request: &AddRequest, prepared: Prepar
     // Preserve Git's branch validation and registration. No fallback after this mutation.
     let status = register.status()?;
     if !status.success() {
+        // Git refused, and its own cleanup left no checkout: nothing refers to
+        // this staging, as before registration. A registered or partial
+        // destination keeps it for inspection.
+        if fs::symlink_metadata(&prepared.destination).is_err() {
+            staging.cleanup("Git refused registration");
+        }
         return Ok(status.code().unwrap_or(1));
     }
     finish_install(&prepared).with_context(|| {
@@ -372,22 +410,111 @@ fn install(cwd: &Path, args: &[OsString], request: &AddRequest, prepared: Prepar
     })?;
     // Do not hold the registry lock across user hooks (which may invoke Twig again).
     drop(registration_lock);
+    post_checkout(cwd, &prepared)
+}
+
+/// Runs post-checkout as `git worktree add` does: the hook Git finds from the
+/// source checkout (a relative core.hooksPath, like husky's, names the
+/// source's directory), with zero/target/1 arguments, in the new worktree,
+/// with GIT_DIR and GIT_WORK_TREE unset and the caller's GIT_PREFIX. Plain
+/// `git hook run` there would look in the new worktree and export its
+/// GIT_DIR, which misleads Git commands the hook runs from a subdirectory.
+/// Git still runs it, through a shim that restores that environment.
+fn post_checkout(cwd: &Path, prepared: &Prepared) -> Result<i32> {
     let zero = "0".repeat(prepared.commit.len());
-    let code = git(&prepared.destination)
-        .args([
-            "hook",
-            "run",
-            "--ignore-missing",
-            "post-checkout",
-            "--",
-            &zero,
-            &prepared.commit,
-            "1",
-        ])
-        .status()?
-        .code()
-        .unwrap_or(1);
-    Ok(code)
+    let run = [
+        "hook",
+        "run",
+        "--ignore-missing",
+        "post-checkout",
+        "--",
+        &zero,
+        &prepared.commit,
+        "1",
+    ];
+    let found = output_path(
+        checked(git(&prepared.root).args(["rev-parse", "--git-path", "hooks/post-checkout"]))?
+            .stdout,
+    )?;
+    let hook = prepared.root.join(found);
+    let Some(runnable) = runnable_hook(&hook) else {
+        if fs::symlink_metadata(&hook).is_err() {
+            return Ok(0);
+        }
+        // Not executable: Git skips it with a hint naming it as found from
+        // the source checkout, exactly as `git worktree add` reports it.
+        return Ok(git(&prepared.root).args(run).status()?.code().unwrap_or(1));
+    };
+    let prefix = text(checked(git(cwd).args(["rev-parse", "--show-prefix"]))?.stdout)?;
+    let shims = prepared
+        .stage
+        .parent()
+        .context("staging has no container")?
+        .join("hooks");
+    fs::create_dir(&shims)?;
+    let shim = shims.join("post-checkout");
+    fs::write(&shim, POST_CHECKOUT_SHIM)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o700))?;
+    }
+    let mut command = git(&prepared.destination);
+    command
+        .arg("-c")
+        .arg(format!("core.hooksPath={}", shims.display()))
+        .args(run)
+        .env("GIT_TWIG_HOOK", runnable)
+        .env("GIT_TWIG_PREFIX", prefix);
+    // `-c` extends GIT_CONFIG_PARAMETERS; the shim restores the caller's.
+    match env::var_os("GIT_CONFIG_PARAMETERS") {
+        Some(parameters) => command.env("GIT_TWIG_CONFIG_PARAMETERS", parameters),
+        None => command.env_remove("GIT_TWIG_CONFIG_PARAMETERS"),
+    };
+    Ok(command.status()?.code().unwrap_or(1))
+}
+
+const POST_CHECKOUT_SHIM: &str = r#"#!/bin/sh
+# git-twig: run post-checkout with the environment `git worktree add` gives it.
+hook=$GIT_TWIG_HOOK
+GIT_PREFIX=$GIT_TWIG_PREFIX
+export GIT_PREFIX
+if test -n "${GIT_TWIG_CONFIG_PARAMETERS+set}"
+then
+	GIT_CONFIG_PARAMETERS=$GIT_TWIG_CONFIG_PARAMETERS
+	export GIT_CONFIG_PARAMETERS
+else
+	unset GIT_CONFIG_PARAMETERS
+fi
+unset GIT_DIR GIT_WORK_TREE GIT_TWIG_HOOK GIT_TWIG_PREFIX GIT_TWIG_CONFIG_PARAMETERS
+exec "$hook" "$@"
+"#;
+
+/// The hook Git would run at this path, as it decides: executable on Unix;
+/// on Windows any file, or the path with `.exe`. The shim's `sh` takes
+/// forward slashes.
+fn runnable_hook(hook: &Path) -> Option<OsString> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(hook.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a NUL-terminated path; access only reads it.
+        let executable = unsafe { libc::access(path.as_ptr(), libc::X_OK) } == 0;
+        (executable && hook.is_file()).then(|| hook.as_os_str().to_owned())
+    }
+    #[cfg(windows)]
+    {
+        let exe = hook.with_extension("exe");
+        [hook, exe.as_path()]
+            .into_iter()
+            .find(|path| path.is_file())
+            .map(|path| path.to_string_lossy().replace('\\', "/").into())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = hook;
+        None
+    }
 }
 
 /// The one Twig folder beside checkouts, `<parent>/.twig`, for work that
@@ -487,6 +614,9 @@ fn finish_install(prepared: &Prepared) -> Result<()> {
         "-q",
         "--refresh",
     ]))?;
+    // Git's checkout is `reset --hard`, which also records ORIG_HEAD and a
+    // "reset: moving to HEAD" reflog entry. A soft reset writes exactly those.
+    checked(git(&prepared.destination).args(["reset", "--soft", "HEAD"]))?;
     trace(&format!("shared repository: {}", prepared.root.display()));
     Ok(())
 }

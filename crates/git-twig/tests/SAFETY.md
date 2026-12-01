@@ -33,6 +33,19 @@ independent reflink probe prevents silently testing fallback instead.
 | Windows moves undo on open files | A file held open in main blocks its move after a child moved; every move is undone, files and index unchanged, no journal kept for a restored layout |
 | Windows dedupe is locked, in place | Shares a 300,001-byte file keeping identity, attributes, last write time and index; skips files open for writing (target or donor), mapped writable with no open handle, reached through a junction, or hardlinked; writers still write their own file |
 
+`cases/drop_in_parity.rs` runs each creation form through `git worktree add` in
+one clone and `git twig new` in an identical twin, and compares exit status,
+Git's messages, refs, upstreams, reflogs, local configuration, the registry and
+each worktree's metadata (including `ORIG_HEAD` and the index's version,
+extensions and checksum), every checkout's files, HEAD, index and status, the
+source's status, everything beside the repository, and a post-checkout hook's
+arguments, directory, `GIT_*` environment, the top level Git finds from a
+subdirectory, and `ORIG_HEAD`. Groups: native forms, configured repositories,
+delegated forms, refusals (which must leave no staging, including the ones only
+Git's registration discovers), and hooks (hook paths, `core.hooksPath`,
+failures, edits, configured hooks). Each form names the route Twig must take,
+so a native form that starts delegating fails even though its results match.
+
 `cases/partial_clones.rs` counts promisor fetches in Git's own event trace: none
 for the current revision, at most one batch when target blobs are absent.
 `cases/donor_metadata.rs` and `cases/staging_cleanup.rs` (macOS) compare extended

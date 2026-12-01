@@ -55,6 +55,13 @@ retained benchmark samples or a claim about other machines.
   read, or that names anything else, fails preparation before registration.
 - The staged index is written with split index, untracked cache and sparse index
   disabled: it must be one self-contained file tied to no location.
+- (amended; drop-in parity) The rewrite keeps the format Git chose when
+  `read-tree` created the staged index (`GIT_INDEX_VERSION`, `index.version`,
+  `feature.manyFiles`), passed as `--index-version`. Git keeps an existing
+  index's format, so a version 2 draft would otherwise hold a `feature.manyFiles`
+  worktree at version 2 for good. `git write-tree` then records the cache tree,
+  as Git's own checkout does; its trees already exist, and without it the first
+  status and commit in the worktree rebuild it.
 - Installation renames the staged index into the new worktree's Git directory,
   and fails if an index or index lock already exists there. Renaming a top-level
   entry changes its own ctime, so a final `update-index -q --refresh` in the

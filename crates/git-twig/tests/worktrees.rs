@@ -13,6 +13,8 @@ mod checkout_policy;
 mod checkout_races;
 #[path = "cases/donor_coverage.rs"]
 mod donor_coverage;
+#[path = "cases/drop_in_parity.rs"]
+mod drop_in_parity;
 #[path = "cases/fallback_diagnostics.rs"]
 mod fallback_diagnostics;
 #[cfg(target_os = "linux")]
@@ -840,21 +842,28 @@ fn git_c_main_layout_creates_a_sibling_from_head() -> Result<()> {
     clean(&f.root.join("feat-x"))
 }
 
+#[cfg(unix)]
 #[test]
 fn linked_source_retains_failed_staging_in_the_common_git_directory() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new()?;
     if !cow_available(&f)? {
         return Ok(()); // Nothing is staged where Twig delegates up front.
     }
     checked(f.add()?)?;
-    // A refusal only Git's registration discovers: `main` blocks `main/nested`.
+    // A failed post-checkout hook retains staging; the source is linked.
+    let hook = f.source.join(".git/hooks/post-checkout");
+    fs::write(&hook, "#!/bin/sh\nexit 9\n")?;
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
     let output = twig(
         &f.destination(),
-        &["new", "-b", "main/nested", "../third", "HEAD"],
+        &["new", "-b", "second", "../third", "HEAD"],
     )?;
-    assert!(!output.status.success());
-    assert_eq!(f.stages()?.len(), 1);
-    assert!(f.destination().join(".git").is_file());
+    assert_eq!(output.status.code(), Some(9));
+    let stages = f.stages()?;
+    assert_eq!(stages.len(), 1);
+    assert!(stages[0].starts_with(f.staging_root()));
+    assert!(f.root.join("third/.git").is_file());
     f.assert_no_sibling_stages()?;
     clean(&f.source)?;
     clean(&f.destination())
@@ -1034,20 +1043,22 @@ fn successful_dirty_source_repair_cleans_its_staging() -> Result<()> {
     clean(&f.destination())
 }
 
-#[cfg(unix)]
+/// Git refused registration and left no checkout, so nothing refers to the
+/// staged files: they are removed, as before registration. Retrying a refused
+/// form must not accumulate one staged tree per attempt.
 #[test]
-fn failed_create_retains_private_staging_in_git_metadata() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+fn registration_refusals_remove_their_staging() -> Result<()> {
     let f = Fixture::new()?;
     // A refusal only Git's registration discovers: `main` blocks `main/nested`.
-    let output = f.twig(&["new", "-b", "main/nested", "../feature", "HEAD"])?;
-    assert!(!output.status.success());
-    let stages = f.stages()?;
-    assert_eq!(stages.len(), 1);
-    assert!(stages[0].starts_with(f.staging_root()));
-    assert_eq!(fs::metadata(&stages[0])?.permissions().mode() & 0o077, 0);
-    assert!(stages[0].join("checkout/data").is_dir());
-    assert!(!f.destination().exists());
+    for _ in 0..2 {
+        let output = f.twig(&["new", "-b", "main/nested", "../feature", "HEAD"])?;
+        assert!(!output.status.success());
+        if cow_available(&f)? {
+            native(&output);
+        }
+        assert!(f.stages()?.is_empty());
+        assert!(!f.destination().exists());
+    }
     f.assert_no_sibling_stages()?;
     clean(&f.source)
 }
@@ -1258,7 +1269,10 @@ fn hooks_run_once_and_failure_retains_worktree() -> Result<()> {
         assert!(f.destination().join(".git").is_file());
         assert!(!f.source.join("hook-output").exists());
         f.assert_no_sibling_stages()?;
-        if failure {
+        // A native creation retains its private staging after the hook fails;
+        // a delegated one removed it when it fell back to Git.
+        if failure && cow_available(&f)? {
+            native(&output);
             let stages = f.stages()?;
             assert_eq!(stages.len(), 1);
             assert_eq!(fs::metadata(&stages[0])?.permissions().mode() & 0o077, 0);

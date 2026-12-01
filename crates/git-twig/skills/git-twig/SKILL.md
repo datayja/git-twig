@@ -252,7 +252,8 @@ and commits unless their deletion was separately authorized.
 
 Staging lives under the common Git directory in `twigs/staging`. A successful
 create removes only its own staging, as does SIGINT, SIGTERM or SIGHUP before
-registration. Other failed or interrupted attempts retain diagnostic state;
+registration, a fallback to stock Git, and a refusal Git makes while
+registering when it leaves no checkout. Other failed or interrupted attempts retain diagnostic state;
 inspect `git twig list` and the reported staging paths, since a partial
 worktree may already be registered. Do not retry into it or delete it automatically.
 Older releases created `.git-twig-stage-*` folders beside checkouts; new commands

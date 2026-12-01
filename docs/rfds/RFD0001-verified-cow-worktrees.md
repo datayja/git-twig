@@ -35,6 +35,16 @@ Git registers the final path with --no-checkout and owns branch checks and
 configuration. Move verified top-level entries into the registered destination.
 Initialize its index without rewriting files. Run the post-checkout hook with
 zero/target/1 arguments; hook failure retains the destination as Git does.
+(amended; drop-in parity) Run it as `git worktree add` does: the hook Git finds
+from the source checkout, so a relative `core.hooksPath` such as husky's
+generated `.husky/_` names the source's directory; in the new worktree, with
+`GIT_DIR` and `GIT_WORK_TREE` unset and the caller's `GIT_PREFIX`. Git's runner
+still starts it, through a shim in staging set as `core.hooksPath` that restores
+that environment and the caller's `GIT_CONFIG_PARAMETERS`. A hook Git would not
+run (not executable) goes to `git hook run` from the source checkout, for Git's
+own hint. Configured hooks (`hook.<name>.event`) use stock Git. Before the hook,
+`git reset --soft HEAD` records the `ORIG_HEAD` and "reset: moving to HEAD"
+reflog entry that Git's `reset --hard` checkout leaves.
 Any failure after registration reports partial state and does not blindly retry
 or delete it. Cancellation may leave a staged directory or registered partial
 worktree, which is a documented limitation rather than transactional rollback.

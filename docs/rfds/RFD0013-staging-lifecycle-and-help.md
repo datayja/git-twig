@@ -8,8 +8,10 @@
 
 Keep materialized staging under the common Git directory in `twigs/staging`, not
 beside user worktrees. Remove only this invocation's staging after a successful
-create, including a successful Git fallback, and after SIGHUP, SIGINT or SIGTERM
-before registration. Retain other failed or interrupted operations for diagnosis.
+create, when falling back to Git (amended; first only once the fallback
+succeeded), after SIGHUP, SIGINT or SIGTERM before registration, and after Git
+refuses registration without leaving a checkout (amended; drop-in parity).
+Retain other failed or interrupted operations for diagnosis.
 Existing leftovers are never discovered or deleted automatically.
 
 Provide short help before repository discovery. Git itself intercepts top-level
@@ -40,7 +42,12 @@ probes and the checkout data live under that inherited directory. The outer
 container and every bootstrap are exclusively created, never reused.
 
 Success cleanup is explicit, not an unconditional Drop action. Hook failure and
-post-registration failure retain their worktree and staging. Cleanup failure
+post-registration failure retain their worktree and staging. When Git refuses
+registration (a registered but missing destination, an ambiguous start point,
+an upstream two remotes claim, a branch name another one blocks) and its own
+cleanup leaves no destination, nothing refers to the staged files and Git's
+message explains the refusal: they are removed, so a tool that retries does not
+keep one staged tree per attempt (amended; first retained like any failure). Cleanup failure
 warns with the retained path but does not turn an otherwise successful creation
 into a failure. No glob, stale-PID sweep, or deletion of a previously existing
 path is part of cleanup. A crash during bootstrap relocation can retain an empty

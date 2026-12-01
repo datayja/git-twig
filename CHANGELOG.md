@@ -6,6 +6,17 @@ describe changes from this baseline after they are implemented and verified.
 
 ## Unreleased
 
+### Added
+
+- A drop-in parity suite runs over 100 creation forms through both
+  `git worktree add` and `git twig new` on identical clones and compares
+  everything a caller can observe: exit status and Git's messages, refs,
+  upstreams, reflogs and configuration, the worktree registry and metadata,
+  each checkout's files, HEAD, index format and status, anything left beside
+  the repository, and what the post-checkout hook saw. Each form also states
+  whether Twig must clone it natively or delegate it. It runs on macOS, Linux
+  and Windows.
+
 ### Changed
 
 - Website: the twig mark sprouts when the page opens. The stem grows, the
@@ -44,6 +55,27 @@ describe changes from this baseline after they are implemented and verified.
   adoption now makes the system call directly, which also links against glibc
   older than 2.28. CI builds a static binary for both musl architectures and
   runs the whole suite with it, natively, on XFS. Issue #13 (wito-dev).
+- The post-checkout hook runs as `git worktree add` runs it. A relative
+  `core.hooksPath`, such as husky's generated and ignored `.husky/_`, now names
+  the source checkout's directory, as in Git; Twig looked in the new worktree,
+  where the hook usually does not exist, and silently ran nothing. The hook
+  also no longer sees `GIT_DIR` set: with it, Git commands the hook ran from a
+  subdirectory took that subdirectory for the top of the worktree. `GIT_PREFIX`
+  is the caller's, as in Git. Hooks configured with `hook.<name>.event` use
+  stock Git.
+- New worktrees carry what Git's checkout leaves: `ORIG_HEAD`, the
+  "reset: moving to HEAD" reflog entry, the index's cache tree, and the index
+  format Git chooses. With `feature.manyFiles` or `index.version=4`, Twig's
+  worktrees kept index version 2 for good, and without the cache tree their
+  first status and commit rebuilt it. Each step takes about 10 ms on a
+  21,000-file repository.
+- When Git refuses to register a worktree after Twig has staged it (a
+  registered but missing destination, an ambiguous start point, an upstream two
+  remotes claim), the staged files are removed instead of kept, so retrying
+  does not leave one staged tree per attempt. The same holds when Twig falls
+  back to stock Git, as on Linux filesystems without reflinks: its staging is
+  removed before Git starts, even if Git then fails. `--detach` at an ambiguous name
+  shows Git's warning, as stock Git does.
 
 ## [0.6.0] — 2026-11-23
 

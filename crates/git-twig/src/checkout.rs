@@ -386,11 +386,28 @@ impl<'a> Checkout<'a> {
         entries: &[Entry],
         certified: &[Option<Stat>],
     ) -> Result<()> {
+        // read-tree created this index in the format Git chose for a new one
+        // (GIT_INDEX_VERSION, index.version, feature.manyFiles). Git keeps an
+        // existing index's format, so the draft must not decide it for the
+        // worktree's lifetime.
+        let header = std::fs::read(self.index)?;
+        ensure!(
+            header.get(..4) == Some(b"DIRC".as_slice()),
+            "staged index has no index header"
+        );
+        let version = u32::from_be_bytes(header[4..8].try_into()?);
         crate::index::write_draft(self.data, self.index, entries, certified)?;
-        checked(
-            self.command()
-                .args(["update-index", "-q", "--refresh", "--force-write-index"]),
-        )?;
+        checked(self.command().args([
+            "update-index",
+            "-q",
+            "--refresh",
+            "--force-write-index",
+            "--index-version",
+            &version.to_string(),
+        ]))?;
+        // Record the cache tree, as Git's checkout does, so the worktree's
+        // first status and commit need not rebuild it. The trees exist already.
+        checked(self.command().arg("write-tree"))?;
         checked(
             self.command()
                 .args(["diff-index", "--cached", "--quiet", commit, "--"]),
