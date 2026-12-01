@@ -59,6 +59,11 @@ whichever donor happened to be selected.
    branch.* bookkeeping from the config fingerprint: Git legitimately adds
    tracking keys while registering a branch. Branch-conditional includes still
    delegate, so these keys cannot silently select a different conversion policy.
+   (amended; issue #14) Registration also upgrades the repository format when
+   worktree.useRelativePaths is set: Git writes core.repositoryformatversion=1
+   and extensions.relativeworktrees=true. Both are excluded too. Neither changes
+   checkout bytes, and any other extension arrives as its own key and still
+   fails the recheck.
 7. Builtin ident and encoding paths may be Git-written in private staging because
    they do not launch external conversion programs. External filters remain a
    whole-request fallback until execution in the final destination and exactly-once

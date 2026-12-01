@@ -64,7 +64,9 @@ framework. The generation seed and fixture are retained. Parallel launch varies
 scheduling but does not force every interleaving. The registration fault injection
 is deterministic and has a process-group watchdog; no sleeps select the boundary.
 Existing `checkout_races.rs` covers attribute changes before/after registration,
-dirty filter policy, and writable mappings on Unix. The mapped-donor case must
+dirty filter policy, and writable mappings on Unix. `repository_format.rs` covers
+the one config write Git itself makes during registration besides branch
+tracking: the format upgrade `worktree.useRelativePaths` causes (Git 2.48+). The mapped-donor case must
 also run on required-native Linux XFS/Btrfs, not only on APFS. Existing worktree/checkout-policy
 tests remain part of the same suite.
 

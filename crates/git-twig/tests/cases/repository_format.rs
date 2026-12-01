@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn relative_worktree_format_upgrade_keeps_the_first_creation() -> Result<()> {
     let f = Fixture::new()?;
-    if !cow_available(&f)? {
+    if !cow_available(&f)? || !relative_paths_supported()? {
         return Ok(());
     }
     git(&f.source, &["config", "worktree.useRelativePaths", "true"])?;
@@ -38,4 +38,15 @@ fn relative_worktree_format_upgrade_keeps_the_first_creation() -> Result<()> {
     clean(&f.destination())?;
     assert!(f.stages()?.is_empty());
     f.assert_no_sibling_stages()
+}
+
+/// Git learned worktree.useRelativePaths in 2.48. Older Git ignores the setting
+/// and never upgrades the format, so it has nothing for this test to observe.
+fn relative_paths_supported() -> Result<bool> {
+    let help = std::process::Command::new("git")
+        .args(["worktree", "add", "-h"])
+        .output()?;
+    Ok([help.stdout, help.stderr]
+        .iter()
+        .any(|text| String::from_utf8_lossy(text).contains("relative-paths")))
 }
