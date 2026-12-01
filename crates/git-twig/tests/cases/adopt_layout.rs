@@ -60,8 +60,10 @@ fn relocation_available_or_refusal_verified(f: &Fixture) -> Result<bool> {
             let a = CString::new(a.as_os_str().as_bytes()).unwrap();
             let b = CString::new(b.as_os_str().as_bytes()).unwrap();
             // SAFETY: only newly-created fixture probe directories are addressed.
+            // The raw system call, like Twig's, links on musl too.
             let result = unsafe {
-                libc::renameat2(
+                libc::syscall(
+                    libc::SYS_renameat2,
                     libc::AT_FDCWD,
                     a.as_ptr(),
                     libc::AT_FDCWD,

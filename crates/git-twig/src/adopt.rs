@@ -1052,9 +1052,12 @@ mod layout {
         let to = CString::new(to.as_os_str().as_bytes())?;
         #[cfg(target_os = "macos")]
         let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+        // The raw system call, because musl 1.2.5 (Rust's static Linux targets)
+        // and glibc before 2.28 have no renameat2 wrapper to link. Issue #13.
         #[cfg(target_os = "linux")]
         let result = unsafe {
-            libc::renameat2(
+            libc::syscall(
+                libc::SYS_renameat2,
                 libc::AT_FDCWD,
                 from.as_ptr(),
                 libc::AT_FDCWD,

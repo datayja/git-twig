@@ -87,18 +87,51 @@ jobs:
         run: cargo test -p git-twig --locked adopt -- --include-ignored
       - run: cargo build --workspace --release --locked
   musl:
-    # Static Linux builds (Nix pkgsStatic, Alpine) compile Twig against musl,
-    # whose libc declares some types differently from glibc. Issue #13.
-    runs-on: ubuntu-latest
+    # Static Linux builds (Nix pkgsStatic, Alpine) link Twig against musl,
+    # which declares some types differently from glibc and lacks some glibc
+    # wrappers. Clippy alone does not link, so build and run the suite as a
+    # musl binary on a reflink-capable filesystem, natively on each
+    # architecture. Issue #13.
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+          targets: ${{ matrix.target }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p git-twig --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings
-      - run: cargo clippy -p git-twig --all-targets --locked --target aarch64-unknown-linux-musl -- -D warnings
+      - run: cargo clippy -p git-twig --all-targets --locked --target ${{ matrix.target }} -- -D warnings
+      - name: Prepare reflink-capable test filesystem
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xfsprogs
+          image="$RUNNER_TEMP/twig-xfs.img"
+          truncate -s 1G "$image"
+          mkfs.xfs -m reflink=1 "$image"
+          mkdir -p target/test-fixtures
+          sudo mount -o loop "$image" target/test-fixtures
+          sudo chown "$(id -u):$(id -g)" target/test-fixtures
+      - name: Independently probe Linux adoption primitives
+        run: python3 crates/git-twig/tests/fixtures/probe-linux-adoption.py target/test-fixtures --github-env
+      - name: Require native reflinks from the musl binary
+        env:
+          TWIG_TEST_REQUIRE_NATIVE: '1'
+        run: cargo test -p git-twig --locked --target ${{ matrix.target }}
+      - name: Verify native adoption from the musl binary
+        env:
+          TWIG_TEST_REQUIRE_NATIVE: '1'
+        run: cargo test -p git-twig --locked --target ${{ matrix.target }} adopt -- --include-ignored
+      - name: The release binary is static
+        run: |
+          cargo build -p git-twig --release --locked --target ${{ matrix.target }}
+          file target/${{ matrix.target }}/release/git-twig | tee /dev/stderr | grep -q 'static'
   windows:
     # Git for Windows' defaults convert line endings; check out the bytes as
     # committed, as on the other runners.
