@@ -63,7 +63,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xfsprogs btrfs-progs
           image="$RUNNER_TEMP/twig-${{ matrix.filesystem }}.img"
-          truncate -s 1G "$image"
+          truncate -s 4G "$image"
           if [ "${{ matrix.filesystem }}" = xfs ]; then
             mkfs.xfs -m reflink=1 "$image"
           else
@@ -113,7 +113,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xfsprogs
           image="$RUNNER_TEMP/twig-xfs.img"
-          truncate -s 1G "$image"
+          truncate -s 4G "$image"
           mkfs.xfs -m reflink=1 "$image"
           mkdir -p target/test-fixtures
           sudo mount -o loop "$image" target/test-fixtures
@@ -251,7 +251,7 @@ jobs:
           sudo apt-get install -y e2fsprogs xfsprogs btrfs-progs
           root="$RUNNER_TEMP/overlay-lab"
           mkdir "$root"
-          truncate -s 1G "$root/backing.img"
+          truncate -s 4G "$root/backing.img"
           case '${{ matrix.backing }}' in
             ext4) mkfs.ext4 -q "$root/backing.img" ;;
             xfs) mkfs.xfs -q -m reflink=1 "$root/backing.img" ;;
@@ -272,6 +272,9 @@ jobs:
           TWIG_TEST_DEDUPE_SUPPORTED=$(python3 crates/git-twig/tests/fixtures/probe-linux-adoption.py "$root" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["dedupeSupported"]))')
           export TWIG_TEST_DEDUPE_SUPPORTED
           TWIG_TEST_FIXTURE_ROOT="$root/plain-fixtures" cargo test -p git-twig --locked
+          # Both runs share one image, and a run leaves about 48,000 files on
+          # ext4: keep the second from inheriting the first's (passed) fixtures.
+          rm -rf "$root/plain-fixtures"
           TWIG_TEST_DEDUPE_SUPPORTED=$(python3 crates/git-twig/tests/fixtures/probe-linux-adoption.py "$root/merged" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["dedupeSupported"]))')
           export TWIG_TEST_DEDUPE_SUPPORTED
           TWIG_TEST_FIXTURE_ROOT="$root/merged/upper-fixtures" cargo test -p git-twig --locked
@@ -322,7 +325,7 @@ jobs:
           sudo apt-get install -y ntfs-3g
           root="$RUNNER_TEMP/ntfs-lab"
           mkdir "$root"
-          truncate -s 1G "$root/volume.img"
+          truncate -s 4G "$root/volume.img"
           mkfs.ntfs -F -Q -L TwigTest "$root/volume.img"
           mkdir "$root/mount"
           if [ '${{ matrix.driver }}' = ntfs3 ]; then
@@ -361,7 +364,7 @@ jobs:
           if [ '${{ matrix.filesystem }}' = tmpfs ]; then
             sudo mount -t tmpfs -o "size=512M,uid=$(id -u),gid=$(id -g),nodev,nosuid" tmpfs "$root/mount"
           else
-            truncate -s 1G "$root/volume.img"
+            truncate -s 4G "$root/volume.img"
             if [ '${{ matrix.filesystem }}' = exfat ]; then
               mkfs.exfat "$root/volume.img"
             else
