@@ -86,6 +86,19 @@ jobs:
           TWIG_TEST_REQUIRE_NATIVE: '1'
         run: cargo test -p git-twig --locked adopt -- --include-ignored
       - run: cargo build --workspace --release --locked
+  musl:
+    # Static Linux builds (Nix pkgsStatic, Alpine) compile Twig against musl,
+    # whose libc declares some types differently from glibc. Issue #13.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p git-twig --all-targets --locked --target x86_64-unknown-linux-musl -- -D warnings
+      - run: cargo clippy -p git-twig --all-targets --locked --target aarch64-unknown-linux-musl -- -D warnings
   windows:
     # Git for Windows' defaults convert line endings; check out the bytes as
     # committed, as on the other runners.

@@ -37,6 +37,10 @@ describe changes from this baseline after they are implemented and verified.
   staging retained. Later creations worked only because the format had already
   migrated. The recheck now exempts those two registration writes, and any other
   extension change still fails it. Issue #14.
+- Twig compiles for musl Linux targets, such as Nix `pkgsStatic` and Alpine
+  builds. musl declares `ioctl`'s request as `int` where glibc uses
+  `unsigned long`, and the deduplication request was typed for glibc only. CI
+  now checks both musl architectures. Issue #13 (wito-dev).
 
 ## [0.6.0] — 2026-11-23
 

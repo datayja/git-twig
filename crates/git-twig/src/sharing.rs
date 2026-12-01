@@ -375,8 +375,10 @@ mod imp {
             info: Info,
         }
         // Linux UAPI: _IOWR(0x94, 54, struct file_dedupe_range), whose
-        // fixed header is 24 bytes; the single info entry is 32 bytes.
-        const REQUEST: libc::c_ulong = 0xc0189436;
+        // fixed header is 24 bytes; the single info entry is 32 bytes. The
+        // kernel reads a 32-bit command. glibc declares ioctl's request as
+        // unsigned long and musl as int, so the call casts it to either.
+        const REQUEST: u32 = 0xc0189436;
         const _: () = {
             assert!(std::mem::size_of::<Range>() == 56);
             assert!(std::mem::size_of::<Info>() == 32);
@@ -401,7 +403,7 @@ mod imp {
             };
             // SAFETY: Range has the UAPI layout and space for exactly one info
             // entry; both file descriptors live throughout the synchronous call.
-            let status = unsafe { libc::ioctl(pair.donor.as_raw_fd(), REQUEST, &mut range) };
+            let status = unsafe { libc::ioctl(pair.donor.as_raw_fd(), REQUEST as _, &mut range) };
             ensure!(
                 status == 0,
                 "dedupe syscall failed after {offset} bytes: {}",
