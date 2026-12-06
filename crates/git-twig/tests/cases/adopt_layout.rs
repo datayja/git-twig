@@ -427,6 +427,90 @@ exec "$TWIG_REAL_GIT" "$@"
     Ok(())
 }
 
+/// specs/adopt_layout.spock: a signal while checkouts move never leaves them
+/// parked. Adoption completes a layout it can complete, or rolls it back, and
+/// keeps no journal either way; then it stops by the signal.
+#[cfg(unix)]
+#[test]
+fn interrupts_finish_or_roll_back_relocation_and_say_so() -> Result<()> {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    for repair_fails in [false, true] {
+        let f = Fixture::new()?;
+        if !relocation_available_or_refusal_verified(&f)? {
+            return Ok(());
+        }
+        let peer = nested(&f)?;
+        let before = files(&f.source)?;
+        let wrapper = f.root.join("bin");
+        fs::create_dir(&wrapper)?;
+        let real_git = checked(
+            command("sh", &f.source)
+                .args(["-c", "command -v git"])
+                .output()?,
+        )?;
+        let real_git = String::from_utf8(real_git.stdout)?;
+        fs::write(
+            wrapper.join("git"),
+            r#"#!/bin/sh
+previous=
+for arg do
+  if [ "$previous" = worktree ] && [ "$arg" = repair ] && [ ! -e "$TWIG_FAIL_ONCE" ]; then
+    : > "$TWIG_FAIL_ONCE"
+    kill -TERM "$PPID"
+    if [ -n "$TWIG_REPAIR_FAILS" ]; then
+      exit 91
+    fi
+  fi
+  previous="$arg"
+done
+exec "$TWIG_REAL_GIT" "$@"
+"#,
+        )?;
+        fs::set_permissions(wrapper.join("git"), fs::Permissions::from_mode(0o755))?;
+        let mut paths = vec![wrapper];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let mut child = command(env!("CARGO_BIN_EXE_git-twig"), &f.source);
+        child
+            .env("PATH", std::env::join_paths(paths)?)
+            .env("TWIG_REAL_GIT", real_git.trim())
+            .env("TWIG_FAIL_ONCE", f.root.join("signalled-once"))
+            .args(["adopt", "--yes", "--worktrees-dir"])
+            .arg(&f.source);
+        if repair_fails {
+            child.env("TWIG_REPAIR_FAILS", "1");
+        }
+        // SAFETY: signal is async-signal-safe and changes only the forked child.
+        unsafe {
+            child.pre_exec(|| {
+                libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        let output = child.output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.signal(), Some(libc::SIGTERM), "{stderr}");
+        assert!(stderr.contains("interrupted"), "{stderr}");
+        if repair_fails {
+            assert!(stderr.contains("original layout was restored"), "{stderr}");
+            assert_eq!(files(&f.source)?, before);
+            git(&peer, &["status", "--porcelain"])?;
+        } else {
+            let main = f.source.join("main");
+            let target = f.source.join("feat-nested");
+            git(&main, &["status", "--porcelain"])?;
+            git(&target, &["status", "--porcelain"])?;
+            let saved = git(&main, &["config", "--local", "--get", "twig.worktreesDir"])?;
+            assert_eq!(
+                String::from_utf8(saved.stdout)?.trim(),
+                f.source.to_str().unwrap()
+            );
+        }
+        assert_eq!(twig_state(&f.root)?, Vec::<PathBuf>::new(), "{stderr}");
+        assert_eq!(twig_state(&f.source)?, Vec::<PathBuf>::new(), "{stderr}");
+    }
+    Ok(())
+}
+
 /// Windows refuses to move a directory holding an open file. A file held open
 /// in main makes its move fail after a child checkout has already moved: every
 /// move must be undone, and the journal kept.

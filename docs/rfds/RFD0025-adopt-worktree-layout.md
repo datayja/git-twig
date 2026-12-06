@@ -66,10 +66,22 @@ then install the main clone and linked checkouts using atomic, no-replace direct
 renames. Git `worktree repair` owns updating Git links after relocation, including
 unselected peers when the common Git directory moved. Persist a lossless,
 NUL-delimited intent/completion journal, flushing before destructive steps.
+Twig creates its own state directories in the common Git directory one level
+only, never with parents, so a concurrent Twig cannot recreate a Git directory
+adoption has parked: that would let it skip the registration lock and block
+the rollback's return (amended; first created with all parents;
+specs/adopt_layout.spock).
 
 On an ordinary error, reverse completed renames and empty owned-directory
 creation, then repair original registrations. Never overwrite a newly occupied
-path during rollback. If interruption or rollback prevents completion, retain
+path during rollback. Defer SIGHUP, SIGINT and SIGTERM (Ctrl+C and Ctrl+Break
+on Windows) from the first move until the layout and its root are saved: a
+signal stops before the next rename or directory and is handled as an ordinary
+error, reporting the rollback or the retained journal, then Twig terminates by
+it. One after the layout is saved stops compaction between files and skips
+sharing, saying so (amended; signals first ended adoption between moves with
+checkouts parked and nothing said; specs/adopt_layout.spock). If a crash or
+rollback prevents completion, retain
 all files and the recovery journal and report its location. No automatic retry or
 sweep; SIGKILL cannot promise rollback. After success, or an ordinary error whose
 rollback restored the original layout, nothing needs recovering: remove the
@@ -102,8 +114,8 @@ staged bytes, untracked/ignored files, original index bytes and inode identity.
 Check no-write previews and refusals for missing confirmation, occupied slots,
 locked/prunable/unknown registrations, nested unselected worktrees, initialized
 submodules, foreign targets, unsupported flags, symlinks and device boundaries.
-Inject failure after parking/installation to verify rollback and retained recovery
-journals. Recheck Git registrations, status, branch, HEAD and private writes after
+Inject failure and signals after parking/installation to verify rollback and
+retained recovery journals. Recheck Git registrations, status, branch, HEAD and private writes after
 moves; keep existing sharing and checkout regression coverage.
 
 ## Alternatives and limits

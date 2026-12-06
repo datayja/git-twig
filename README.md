@@ -167,9 +167,10 @@ sharing: that changes what Git checks out.
 Twig writes the new worktree in private staging under the Git directory,
 verifies every shared file against the commit, then registers it. Files are
 cloned, never hardlinked, so writing to one never changes another checkout.
-Staging is removed after success, or on SIGINT, SIGTERM or SIGHUP before
-registration. Other failed or interrupted attempts keep staging and may leave a
-partial registered worktree: inspect it before retrying. Twig does not
+Staging is removed after success, or on SIGINT, SIGTERM or SIGHUP (Ctrl+C on
+Windows) before registration. An interrupt after registration leaves a complete
+worktree and says so. Other failed attempts keep staging, say where, and may
+leave a partial registered worktree: inspect it before retrying. Twig does not
 implement every `git worktree` option; it hands unsupported ones to Git.
 
 ## Benchmarks

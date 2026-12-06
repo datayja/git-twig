@@ -1,0 +1,178 @@
+// Offline APFS compaction of one file, against a writer that ignores the
+// offline promise.
+//
+// Compaction checks the target still matches what it inspected, swaps a
+// private clone of the donor into its path (RENAME_SWAP), verifies both
+// versions again, closes its own descriptors, checks the displaced original
+// once more and retires it with unlinkat(AT_NODELETEBUSY), which refuses an
+// open file. A writer may open the file at its path, write and close at any
+// time. RFD0026.
+//
+// Code: crates/git-twig/src/compact.rs (`Session::replace`,
+// `retire_original`).
+
+// The owner closed every program using the worktrees (`--offline`).
+const OFFLINE: Bool;
+// The last check before retirement compares the original's mtime, not only
+// its inode and size.
+const RETIRE_CHECKS_MTIME: Bool;
+
+type Inode = | Original | Candidate
+
+type Step = | Inspected | Swapped | Verified | Checked | Retired | Kept
+
+type Writer = | Idle | Open(Inode) | Closed
+
+struct State {
+    step: Step,
+    // The inode the target path names.
+    at_path: Inode,
+    // Writes each inode received since inspection.
+    original_writes: 0..=2,
+    candidate_writes: 0..=2,
+    writer: Writer,
+    // A write to the original was closed after the retirement check.
+    late: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            step: Inspected,
+            at_path: Original,
+            original_writes: 0,
+            candidate_writes: 0,
+            writer: Idle,
+            late: false,
+        }
+    }
+
+    // Stamp and bytes still as inspected, then swap.
+    action swap(self) -> State {
+        require self.step == Inspected;
+        if self.original_writes > 0 {
+            Self { ..self, step: Kept }
+        } else {
+            Self { ..self, step: Swapped, at_path: Candidate }
+        }
+    }
+
+    // Candidate and displaced original still equal, original's metadata
+    // (mtime included) unchanged: otherwise keep both versions.
+    action verify(self) -> State {
+        require self.step == Swapped;
+        if self.original_writes > 0 || self.candidate_writes > 0 {
+            Self { ..self, step: Kept }
+        } else {
+            Self { ..self, step: Verified }
+        }
+    }
+
+    // `retire_original` reads the private entry's stamp once more.
+    action check(self) -> State {
+        require self.step == Verified;
+        if RETIRE_CHECKS_MTIME && self.original_writes > 0 {
+            Self { ..self, step: Kept }
+        } else {
+            Self { ..self, step: Checked }
+        }
+    }
+
+    // unlinkat(AT_NODELETEBUSY): an open original is refused.
+    action retire(self) -> State {
+        require self.step == Checked;
+        if self.writer == Open(Original) {
+            Self { ..self, step: Kept }
+        } else {
+            Self { ..self, step: Retired }
+        }
+    }
+
+    action writer_opens(self) -> State {
+        require !OFFLINE && self.writer == Idle;
+        Self { ..self, writer: Open(self.at_path) }
+    }
+
+    action writer_writes(self) -> State {
+        require let Open(inode) = self.writer;
+        match inode {
+            Original => {
+                require self.original_writes < 2;
+                Self { ..self, original_writes: self.original_writes + 1 }
+            },
+            Candidate => {
+                require self.candidate_writes < 2;
+                Self { ..self, candidate_writes: self.candidate_writes + 1 }
+            },
+        }
+    }
+
+    action writer_closes(self) -> State {
+        require let Open(inode) = self.writer;
+        let late = self.late || (inode == Original && self.original_writes > 0 && self.step == Checked);
+        Self { ..self, writer: Closed, late: late }
+    }
+
+    action next(self) -> State {
+        any {
+            self.swap(),
+            self.verify(),
+            self.check(),
+            self.retire(),
+            self.writer_opens(),
+            self.writer_writes(),
+            self.writer_closes(),
+        }
+    }
+
+    // A write is lost when the inode it went to is retired.
+    fn lost(self) -> Bool {
+        self.step == Retired && self.original_writes > 0
+    }
+
+    fn no_lost_write(self) -> Bool {
+        !self.lost()
+    }
+
+    // Only a write closed between the last check and the unlink can be lost.
+    fn only_racing_writes_lost(self) -> Bool {
+        !self.lost() || self.late
+    }
+
+    // The target path always names a file: the swap is atomic.
+    fn path_never_empty(self) -> Bool {
+        self.at_path == Original || self.at_path == Candidate
+    }
+}
+
+model offline {
+    const OFFLINE = true;
+    const RETIRE_CHECKS_MTIME = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_lost_write, State::only_racing_writes_lost, State::path_never_empty];
+    deadlock = false;
+}
+
+model online {
+    ..offline;
+    const OFFLINE = false;
+    invariants = [State::only_racing_writes_lost, State::path_never_empty];
+}
+
+// Why `--offline` is required: a writer can still lose a write in the
+// instant between the last check and the unlink.
+model online_loses_racing_writes {
+    ..online;
+    invariants = [State::no_lost_write];
+    expect = invariant(State::no_lost_write);
+}
+
+// The retirement check compared only inode and size: an overwrite closed
+// after verification was retired with the original. (0.6.0)
+model size_only_retirement_check_bug {
+    ..online;
+    const RETIRE_CHECKS_MTIME = false;
+    invariants = [State::only_racing_writes_lost];
+    expect = invariant(State::only_racing_writes_lost);
+}

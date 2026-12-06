@@ -21,6 +21,9 @@ independent reflink probe prevents silently testing fallback instead.
 | One owner per destination | Four CLI calls launched from a barrier, with shared or distinct destinations; exact success/registration counts and contents |
 | Transient read errors keep sharing | A Git wrapper fails `hash-object` with the macOS disk-image read error once: the retry verifies every file and creation stays native. Failing every time delegates after exactly two attempts and stock Git writes a clean worktree |
 | Failure does not erase recovery evidence | Git wrapper performs real registration then fails or SIGKILLs Twig; also fails final read-tree after files are installed; inspect retained partial destination and staging |
+| Interrupts leave nothing unannounced | SIGINT, SIGTERM and SIGHUP while verifying, while Git registers, once the worktree is registered, and while post-checkout runs: Twig terminates by that signal, staging goes unless Twig names it, and a registered worktree is complete, with Twig saying whether its hook ran. On Windows, console Ctrl+C while preparing leaves no staging, and later a complete worktree |
+| Another Git's index is never replaced | An `index.lock` or `index` written in the new worktree's Git directory after registration stops installation; both stay as written, and Twig leaves no lock of its own |
+| A vanished Git directory stays vanished | With the source's Git directory moved away during creation, Twig fails rather than recreate it for its state and lock |
 | Verified private snapshots survive donor edits | Mutate donor immediately after registration; target remains equal to original stock contents, donor edit survives |
 | Destination interference stops installation | Insert foreign file or source-pointing symlink after registration; neither it nor its target is overwritten |
 | HEAD movement invalidates installation | Move detached destination HEAD after registration; reject installation before any target files are moved |
@@ -53,8 +56,8 @@ attributes and BSD flags with a stock worktree, and require immutable tracked or
 ignored donor files to leave neither flags in the target nor retained staging.
 
 The same file covers scratch removal for paths beyond PATH_MAX under the staging
-prefix, branch names Git refuses before registration, and (ignored, attaches a
-disk image) exFAT companion files. `cases/donor_coverage.rs` covers a separate
+prefix, branch names Git refuses before registration, and exFAT companion files
+(ignored, as it attaches a disk image; CI's macOS job runs it). `cases/donor_coverage.rs` covers a separate
 Git directory, where Git lists the main checkout at a path holding no checkout.
 
 `cases/staging_cleanup.rs` also requires creation to inherit metadata through a
@@ -102,7 +105,10 @@ do not claim to fix or reproduce issue #5's two-minute slowdown.
 adoption and compaction, and rollbacks that restored the layout, leave no `.twig`
 entry beside the checkouts and no compaction state under `.git/twigs/compact`.
 A `.twig` link or group-writable `.twig` folder is refused before anything moves,
-and a journal kept by an earlier failure survives a later adoption.
+and a journal kept by an earlier failure survives a later adoption. A signal while
+checkouts are parked completes or rolls back the layout, keeps no journal either
+way, and Twig says so and terminates by it. Compaction refuses to retire a private
+original overwritten with the same size after verification.
 
 `cases/adopt_linux.rs` compares current raw bytes, identities, modes, indexes and
 registration for inspection, preparation and in-place deduplication. It exercises

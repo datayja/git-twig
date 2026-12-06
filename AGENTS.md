@@ -16,6 +16,10 @@ https://github.com/leostera/cargo-gc --locked, never cargo install cargo-gc. It
 removes only Cargo's own build units, never retained fixtures or other target/
 contents. Run cargo fmt --all --check, cargo gc clippy --workspace --all-targets
 -- -D warnings, and cargo gc test --workspace before committing.
+specs/ models staging, adoption, compaction and index installation with spock
+(https://spock.leostera.dev): a change to those protocols updates its model first,
+and each bug model must keep finding its bug. Run spock test specs/ and semguard
+check (https://semguard.leostera.dev), whose project rules live in .semguard/rules.
 Benchmarks use release binaries, compare actual CLI operations, retain versioned JSON,
 and generate charts from those files. Never claim exclusive APFS allocation from du.
 Keep user source and existing destinations untouched. Never hardlink files to source.

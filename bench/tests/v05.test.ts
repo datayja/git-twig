@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { parseFixtures, verify } from "../suites/checkout.ts";
+import { parseFixtures, verify } from "../lib/checkout.ts";
 
 const root = new URL("../../", import.meta.url);
 const archives = [

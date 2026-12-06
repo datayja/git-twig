@@ -7,7 +7,7 @@ import { parse } from "../lib/config.ts";
 import { campaign } from "../lib/campaign.ts";
 import { allocate, digest } from "../lib/results.ts";
 import { environment, execute } from "../lib/process.ts";
-import { plan, verify } from "../suites/checkout.ts";
+import { plan, verify } from "../lib/checkout.ts";
 
 async function scratch() {
   return mkdtemp(join(tmpdir(), "twig-runner-test-"));

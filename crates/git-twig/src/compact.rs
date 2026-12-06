@@ -129,6 +129,8 @@ pub(super) struct Summary {
     pub matched_bytes: u64,
     pub compacted_files: u64,
     pub compacted_bytes: u64,
+    /// A deferred signal stopped compaction before the next file.
+    pub interrupted: bool,
     skipped: BTreeMap<String, u64>,
 }
 impl Summary {
@@ -151,12 +153,16 @@ impl Summary {
         for (reason, count) in &self.skipped {
             println!("  skipped {count}: {reason}");
         }
+        if self.interrupted {
+            println!("  stopped: interrupted; files compacted so far stay compacted");
+        }
     }
 }
 enum Application {
     Preview,
     Compacted,
     Skipped(anyhow::Error),
+    Interrupted,
 }
 fn visit(
     donor: &Path,
@@ -189,12 +195,31 @@ fn visit(
             }
             Application::Skipped(error) => summary.skip(&error, &relative),
             Application::Preview => {}
+            Application::Interrupted => {
+                summary.matched_files -= 1;
+                summary.matched_bytes -= bytes;
+                summary.interrupted = true;
+                break;
+            }
         }
     }
     Ok(summary)
 }
 pub(super) fn preview(donor: &Path, target: &Path) -> Result<Summary> {
     visit(donor, target, |_, _| Ok(Application::Preview))
+}
+
+/// The owner's explicit offline assertion: `--offline`, or typing it when asked.
+/// It records that assertion, not proof of exclusive kernel ownership.
+pub(super) struct OfflineConsent {
+    _asserted: (),
+}
+impl OfflineConsent {
+    /// Call only once the owner has asserted that every program using the
+    /// worktrees is closed.
+    pub fn asserted_by_owner() -> Self {
+        Self { _asserted: () }
+    }
 }
 
 /// The caller must obtain explicit offline consent. This is an owner assertion,
@@ -209,7 +234,7 @@ impl Session {
     /// Recovery state lives under the common Git directory, in `twigs/compact`.
     /// Everything is done through open directory handles, so it keeps working
     /// when adoption moves main and its Git directory.
-    pub fn new(main: &Path, _consent: crate::adopt::OfflineConsent) -> Result<Self> {
+    pub fn new(main: &Path, _consent: OfflineConsent) -> Result<Self> {
         let parent = crate::state_directory(main)?.join("compact");
         match fs::DirBuilder::new().mode(0o700).create(&parent) {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -338,6 +363,11 @@ impl Session {
     }
     pub fn compact(&mut self, donor: &Path, target: &Path) -> Result<Summary> {
         let result = visit(donor, target, |pair, relative| {
+            // Adoption defers termination signals; one stops before the next
+            // file, never between a swap and its retirement.
+            if crate::signals::received().is_some() {
+                return Ok(Application::Interrupted);
+            }
             self.replace(pair, &target.join(relative))
         });
         result.with_context(|| format!("compaction stopped; layout remains adopted; retain both installed and recovery files and inspect {:?} before restarting agents", self.path.join("journal.nul")))
@@ -469,9 +499,13 @@ fn retire_original(directory: &File, name: &std::ffi::CStr, expected: Stamp) -> 
         false,
     )?;
     let current = Stamp::read(&entry)?;
+    // Size alone misses an overwrite of the same length closed since
+    // verification; its mtime does not. specs/apfs_compaction.spock.
     ensure!(
-        current.same_inode(expected) && current.bytes == expected.bytes,
-        "private original identity changed before retirement"
+        current.same_inode(expected)
+            && current.bytes == expected.bytes
+            && current.mtime == expected.mtime,
+        "private original changed before retirement"
     );
     drop(entry);
     retire(directory, name)?;
@@ -528,6 +562,27 @@ mod tests {
         closer.join().expect("closer panicked");
         assert!(!root.join("probe").exists());
         fs::remove_dir(&root)?;
+        Ok(())
+    }
+
+    /// specs/apfs_compaction.spock: an overwrite of the same size, closed
+    /// after verification, must stop retirement rather than go with the
+    /// original.
+    #[test]
+    fn retirement_refuses_an_original_written_since_verification() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("twig-retire-write-{}", std::process::id()));
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("original"), b"verified")?;
+        let parent = File::open(&root)?;
+        let verified = Stamp::read(&File::open(root.join("original"))?)?;
+        // APFS keeps nanosecond mtimes; make sure the clock has moved.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        fs::write(root.join("original"), b"WRITTEN!")?;
+        let refused = retire_original(&parent, c"original", verified);
+        let kept = fs::read(root.join("original"));
+        let _ = fs::remove_dir_all(&root);
+        assert!(refused.is_err(), "a written original was retired");
+        assert_eq!(kept?, b"WRITTEN!");
         Ok(())
     }
 }

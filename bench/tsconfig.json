@@ -13,7 +13,6 @@
   "include": [
     "run.ts",
     "lib/**/*.ts",
-    "suites/**/*.ts",
     "linux-*/target.ts",
     "tests/**/*.ts"
   ]

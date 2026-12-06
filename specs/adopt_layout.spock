@@ -1,0 +1,292 @@
+// Layout adoption (`git twig adopt`): moving checkouts, main included, into
+// one container without losing any, with rollback, under interrupts and a
+// concurrent `git twig new`.
+//
+// Adoption parks each selected checkout in a private recovery folder
+// (deepest first, main last), creates the container, installs main and then
+// the others with no-replace renames, and runs `git worktree repair`. A
+// journal records each step; on an ordinary error every completed step is
+// undone. Meanwhile another Twig may resolve main's Git directory and create
+// its state directory there while main is parked. RFD0025.
+//
+// Code: crates/git-twig/src/adopt.rs (`run`, `apply`, `Transaction`) and
+// lib.rs (`state_directory`, `lock_registration`).
+
+type Checkout;
+const MAIN: Checkout;
+
+// Adoption defers SIGHUP, SIGINT and SIGTERM while it moves checkouts, and
+// rolls back on one, rather than dying with checkouts parked.
+const HANDLE_SIGNALS: Bool;
+// `state_directory` creates missing parents (`create_dir_all`), the Git
+// common directory itself included.
+const CREATE_ALL: Bool;
+
+type Place = | Original | Parked | Installed
+
+type Step = | Parking | Installing | Repairing | RollingBack | Stopped
+
+type Exit = | Running | Adopted | Restored | Retained | Signaled | Killed
+
+// The concurrent `git twig new`: it resolves the common directory, ensures
+// `<common>/twigs` exists, then takes the registration lock in it.
+type Other = | Idle | Resolved | Ready | ReadyElsewhere | Locked | LockedElsewhere | GaveUp
+
+struct State {
+    place: Map<Checkout, Place>,
+    step: Step,
+    root: Bool,
+    journal: Bool,
+    deferring: Bool,
+    pending: Bool,
+    reported: Bool,
+    exit: Exit,
+    other: Other,
+    occupied: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            place: { c -> Original for c: Checkout },
+            step: Parking,
+            root: false,
+            journal: true,
+            deferring: HANDLE_SIGNALS,
+            pending: false,
+            reported: false,
+            exit: Running,
+            other: Idle,
+            occupied: false,
+        }
+    }
+
+    fn running(self) -> Bool {
+        self.exit == Running
+    }
+
+    fn stop(self, exit: Exit) -> State {
+        State { ..self, step: Stopped, exit: exit, deferring: false }
+    }
+
+    // Before each mutation: a deferred signal is an ordinary error.
+    fn interrupted(self) -> Bool {
+        self.pending
+    }
+
+    fn fail(self) -> State {
+        State { ..self, step: RollingBack }
+    }
+
+    action park(self, c: Checkout) -> State {
+        require self.running() && self.step == Parking;
+        require self.place[c] == Original;
+        require c != MAIN || all d: Checkout { d == MAIN || self.place[d] == Parked };
+        if self.interrupted() {
+            self.fail()
+        } else {
+            Self { ..self, place: self.place.update(c, Parked) }
+        }
+    }
+
+    // In-place adoption: the container takes main's old path. An existing
+    // directory there is accepted and not recorded as created.
+    action make_root(self) -> State {
+        require self.running() && self.step == Parking;
+        require all c: Checkout { self.place[c] == Parked };
+        if self.interrupted() {
+            self.fail()
+        } else {
+            Self { ..self, root: !self.occupied, step: Installing }
+        }
+    }
+
+    action install(self, c: Checkout) -> State {
+        require self.running() && self.step == Installing;
+        require self.place[c] == Parked;
+        require c == MAIN || self.place[MAIN] == Installed;
+        if self.interrupted() {
+            self.fail()
+        } else {
+            Self { ..self, place: self.place.update(c, Installed) }
+        }
+    }
+
+    action repair(self) -> State {
+        require self.running() && self.step == Installing;
+        require all c: Checkout { self.place[c] == Installed };
+        if self.interrupted() {
+            self.fail()
+        } else {
+            Self { ..self, step: Repairing }
+        }
+    }
+
+    // Repair succeeded: the layout is complete, so the journal goes.
+    action complete(self) -> State {
+        require self.running() && self.step == Repairing;
+        let done = State { ..self, journal: false };
+        if done.pending { done.stop(Signaled) } else { done.stop(Adopted) }
+    }
+
+    action repair_fails(self) -> State {
+        require self.running() && self.step == Repairing;
+        self.fail()
+    }
+
+    // An install refused: something else took a destination slot first.
+    action slot_taken(self) -> State {
+        require self.running() && self.step == Installing;
+        self.fail()
+    }
+
+    // Undo one completed step, last first: installs, the container, parks.
+    action roll_back(self) -> State {
+        require self.running() && self.step == RollingBack;
+        if any c: Checkout { self.place[c] == Installed } {
+            let c = choose c in self.place.keys() { self.place[c] == Installed && (c == MAIN ==> all d: Checkout { d == MAIN || self.place[d] != Installed }) };
+            Self { ..self, place: self.place.update(c, Parked) }
+        } else if self.root {
+            // Only an empty container is removed.
+            if self.occupied { self.retain() } else { Self { ..self, root: false } }
+        } else if self.place[MAIN] == Parked {
+            // No-replace: main cannot go back over something at its old path.
+            if self.occupied { self.retain() } else { Self { ..self, place: self.place.update(MAIN, Original) } }
+        } else if any c: Checkout { self.place[c] == Parked } {
+            let c = choose c in self.place.keys() { self.place[c] == Parked };
+            Self { ..self, place: self.place.update(c, Original) }
+        } else {
+            let restored = State { ..self, journal: false, reported: true };
+            if restored.pending { restored.stop(Signaled) } else { restored.stop(Restored) }
+        }
+    }
+
+    // "recovery incomplete ... recovery journal and parked files retained at"
+    fn retain(self) -> State {
+        State { ..self, reported: true }.stop(Retained)
+    }
+
+    action signal(self) -> State {
+        require self.running() && !self.pending;
+        if self.deferring {
+            Self { ..self, pending: true }
+        } else {
+            self.stop(Signaled)
+        }
+    }
+
+    action kill(self) -> State {
+        require self.running();
+        self.stop(Killed)
+    }
+
+    // The other Twig asks Git for the common directory while main is there.
+    action other_resolves(self) -> State {
+        require self.other == Idle && self.place[MAIN] == Original;
+        Self { ..self, other: Resolved }
+    }
+
+    // ...and ensures `<common>/twigs` exists, perhaps after main has moved.
+    action other_ensures(self) -> State {
+        require self.other == Resolved;
+        if self.place[MAIN] == Original {
+            Self { ..self, other: Ready }
+        } else if CREATE_ALL {
+            Self { ..self, other: ReadyElsewhere, occupied: true }
+        } else {
+            Self { ..self, other: GaveUp }
+        }
+    }
+
+    // The lock file it opened is adoption's, which blocks it until adoption
+    // ends, or a fresh one in a recreated directory, which does not.
+    action other_locks(self) -> State {
+        require self.other == Ready || self.other == ReadyElsewhere;
+        if self.other == ReadyElsewhere {
+            Self { ..self, other: LockedElsewhere }
+        } else {
+            require !self.running();
+            Self { ..self, other: Locked }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any c: Checkout { any { self.park(c), self.install(c) } },
+            self.make_root(),
+            self.repair(),
+            self.complete(),
+            self.repair_fails(),
+            self.slot_taken(),
+            self.roll_back(),
+            self.signal(),
+            self.kill(),
+            self.other_resolves(),
+            self.other_ensures(),
+            self.other_locks(),
+        }
+    }
+
+    // A stopped adoption, other than by SIGKILL, left every checkout where it
+    // was or where the plan put it, or said where the journal is.
+    fn recoverable_or_reported(self) -> Bool {
+        self.exit == Running || self.exit == Killed
+            || (!self.journal && all c: Checkout { self.place[c] == Original })
+            || (!self.journal && all c: Checkout { self.place[c] == Installed })
+            || (self.journal && self.reported)
+    }
+
+    // Twig never blocks its own rollback.
+    fn twig_never_blocks_rollback(self) -> Bool {
+        self.exit != Retained
+    }
+
+    // Registration stays serialized: no Twig registers while adoption runs.
+    fn registration_serialized(self) -> Bool {
+        !(self.other == LockedElsewhere && self.running())
+    }
+
+    fn stopped(self) -> Bool {
+        self.step == Stopped
+    }
+}
+
+model fixed {
+    type Checkout = {main, peer, nested};
+    const MAIN = main;
+    const HANDLE_SIGNALS = true;
+    const CREATE_ALL = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::recoverable_or_reported,
+        State::twig_never_blocks_rollback,
+        State::registration_serialized,
+    ];
+    deadlock = false;
+}
+
+// Adoption died on Ctrl-C with checkouts parked in `.twig/adopt-*`, no
+// rollback and no word of the journal. (0.6.0)
+model unhandled_signals_bug {
+    ..fixed;
+    const HANDLE_SIGNALS = false;
+    invariants = [State::recoverable_or_reported];
+    expect = invariant(State::recoverable_or_reported);
+}
+
+// A concurrent Twig recreated main's old Git directory to hold its lock:
+// it registered while adoption ran, and its folder blocked rollback. (0.6.0)
+model recreated_common_dir_bug {
+    ..fixed;
+    const CREATE_ALL = true;
+    invariants = [State::registration_serialized];
+    expect = invariant(State::registration_serialized);
+}
+
+model recreated_common_dir_blocks_rollback_bug {
+    ..fixed;
+    const CREATE_ALL = true;
+    invariants = [State::twig_never_blocks_rollback];
+    expect = invariant(State::twig_never_blocks_rollback);
+}

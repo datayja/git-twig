@@ -1,0 +1,7 @@
+% A rename refuses an occupied destination: use `crate::rename::exclusive`.
+%
+% std::fs::rename replaces whatever is there, so checking first races with the
+% very writer the check looks for. A rename that may replace says why:
+% `// semguard: -no-replacing-rename -- <why nothing else writes there>`.
+% RFD0013, specs/staging_lifecycle.spock, specs/index_install.spock.
+ref(From, "std::fs::rename", _, File, Line), within(From, "git_twig"), !rust:test_only(From)

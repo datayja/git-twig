@@ -1,0 +1,7 @@
+% Twig creates its own directories one level at a time.
+%
+% create_dir_all recreates any parent that vanished, such as a Git directory
+% adoption has parked: a concurrent Twig then skips the registration lock and
+% blocks the rollback. Create only the directory itself (`ensure_directory`).
+% RFD0025, specs/adopt_layout.spock.
+ref(From, "std::fs::create_dir_all", _, File, Line), within(From, "git_twig"), !rust:test_only(From)

@@ -1,0 +1,301 @@
+// Native creation (`git twig new`): what a stopped run leaves behind.
+//
+// One run prepares private staging, registers the destination with
+// `git worktree add --no-checkout`, renames the staged entries into it, runs
+// post-checkout, and exits. Around it: SIGHUP, SIGINT and SIGTERM, which Twig
+// may defer; SIGKILL, which nothing can; Git refusing registration; a failing
+// install step or hook; and another process writing into the destination as
+// soon as Git creates it. RFD0001, RFD0013.
+//
+// Code: crates/git-twig/src/lib.rs (`run`, `run_request`, `install`,
+// `finish_install`, `post_checkout`) and signals.rs.
+
+// Signals are deferred while preparing, so an interrupt removes staging.
+const DEFER_PREPARE: Bool;
+// Signals stay deferred through registration and installation, rather than
+// resuming just before `git worktree add`.
+const DEFER_INSTALL: Bool;
+// Staged entries move with a no-replace rename, not check-then-rename.
+const EXCLUSIVE_RENAME: Bool;
+// Staging is removed once the worktree is complete, whatever the hook does.
+const CLEAN_AFTER_INSTALL: Bool;
+// Signals stay deferred while post-checkout runs, and Twig stops waiting for
+// the hook when one arrives, rather than dying with the hook's shim, which
+// lives in staging, still on disk.
+const DEFER_HOOK: Bool;
+
+type Phase =
+    | Preparing
+    | Prepared
+    | Registering
+    | Installing
+    | Renaming
+    | Hooking
+    | Stopped
+
+type Exit = | Running | Succeeded | Failed | Signaled | Killed
+
+struct State {
+    phase: Phase,
+    deferring: Bool,
+    pending: Bool,
+    staging: Bool,
+    registered: Bool,
+    installed: Bool,
+    theirs: Bool,
+    clobbered: Bool,
+    reported: Bool,
+    exit: Exit,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: Preparing,
+            deferring: DEFER_PREPARE,
+            pending: false,
+            staging: false,
+            registered: false,
+            installed: false,
+            theirs: false,
+            clobbered: false,
+            reported: false,
+            exit: Running,
+        }
+    }
+
+    fn running(self) -> Bool {
+        self.exit == Running
+    }
+
+    fn stop(self, exit: Exit) -> State {
+        State { ..self, phase: Stopped, exit: exit, deferring: false }
+    }
+
+    // `run`: a signal that arrived while deferred removes staging, then
+    // terminates by it. Nothing is registered yet, so nothing refers to it.
+    fn interrupted_before_registration(self) -> State {
+        State { ..self, staging: false }.stop(Signaled)
+    }
+
+    action stage(self) -> State {
+        require self.running() && self.phase == Preparing;
+        Self { ..self, staging: true, phase: Prepared }
+    }
+
+    // Preparation finds a reason Twig cannot create natively: it removes its
+    // staging and hands the command to stock Git, which owns the outcome.
+    action fall_back(self) -> State {
+        require self.running();
+        require self.phase == Preparing || self.phase == Prepared;
+        if self.pending {
+            self.interrupted_before_registration()
+        } else {
+            State { ..self, staging: false }.stop(Succeeded)
+        }
+    }
+
+    // `install`: under the registration lock, a deferred signal stops the
+    // run before Git registers anything.
+    action register(self) -> State {
+        require self.running() && self.phase == Prepared;
+        if self.pending {
+            self.interrupted_before_registration()
+        } else {
+            Self { ..self, phase: Registering, deferring: DEFER_INSTALL }
+        }
+    }
+
+    action git_registers(self) -> State {
+        require self.running() && self.phase == Registering;
+        Self { ..self, registered: true, phase: Installing }
+    }
+
+    // Git refused (or was interrupted) and cleaned up after itself: nothing
+    // refers to staging, so it goes. A deferred signal then terminates.
+    action git_refuses(self) -> State {
+        require self.running() && self.phase == Registering;
+        let cleaned = State { ..self, staging: false };
+        if cleaned.pending { cleaned.stop(Signaled) } else { cleaned.stop(Failed) }
+    }
+
+    // Anything can write into the destination once Git has created it.
+    action they_write(self) -> State {
+        require self.registered && !self.installed && !self.theirs;
+        Self { ..self, theirs: true }
+    }
+
+    // `finish_install` checks each destination entry is absent...
+    action check_destination(self) -> State {
+        require self.running() && self.phase == Installing;
+        if self.theirs {
+            self.retain_partial()
+        } else {
+            Self { ..self, phase: Renaming }
+        }
+    }
+
+    // ...then renames the staged entry over it.
+    action rename_entries(self) -> State {
+        require self.running() && self.phase == Renaming;
+        if self.theirs && EXCLUSIVE_RENAME {
+            self.retain_partial()
+        } else {
+            let done = State { ..self, installed: true, clobbered: self.clobbered || self.theirs };
+            done.after_install()
+        }
+    }
+
+    // An install step fails (Git killed by the same Ctrl-C, a full disk...).
+    action install_fails(self) -> State {
+        require self.running();
+        require self.phase == Installing || self.phase == Renaming;
+        self.retain_partial()
+    }
+
+    // "partial worktree retained at ...; staging retained at ...".
+    fn retain_partial(self) -> State {
+        State { ..self, reported: true }.stop(Failed)
+    }
+
+    // The worktree is complete. A signal deferred until now stops the run
+    // before the hook, saying so. Staging stays while the hook runs: it holds
+    // the shim Git runs the hook through.
+    fn after_install(self) -> State {
+        if self.pending {
+            State { ..self, staging: false, reported: true }.stop(Signaled)
+        } else {
+            State { ..self, phase: Hooking, deferring: DEFER_HOOK }
+        }
+    }
+
+    fn after_hook(self) -> State {
+        if CLEAN_AFTER_INSTALL { State { ..self, staging: false } } else { self }
+    }
+
+    action hook(self) -> State {
+        require self.running() && self.phase == Hooking && !self.pending;
+        any {
+            State { ..self, staging: false }.stop(Succeeded),
+            self.after_hook().stop(Failed),
+        }
+    }
+
+    // A signal while the hook runs: Twig stops waiting, as Git would die,
+    // removes staging, says the hook may still be running, and terminates.
+    action stop_waiting(self) -> State {
+        require self.running() && self.phase == Hooking && self.pending;
+        State { ..self, staging: false, reported: true }.stop(Signaled)
+    }
+
+    // SIGHUP, SIGINT or SIGTERM: recorded while deferred, fatal otherwise.
+    action signal(self) -> State {
+        require self.running() && !self.pending;
+        if self.deferring {
+            Self { ..self, pending: true }
+        } else {
+            self.stop(Signaled)
+        }
+    }
+
+    action kill(self) -> State {
+        require self.running();
+        self.stop(Killed)
+    }
+
+    action next(self) -> State {
+        any {
+            self.stage(),
+            self.fall_back(),
+            self.register(),
+            self.git_registers(),
+            self.git_refuses(),
+            self.they_write(),
+            self.check_destination(),
+            self.rename_entries(),
+            self.install_fails(),
+            self.hook(),
+            self.stop_waiting(),
+            self.signal(),
+            self.kill(),
+        }
+    }
+
+    // A run that stopped, other than by SIGKILL, leaves no staging and no
+    // half-installed worktree unless it said what it kept.
+    fn no_silent_leftovers(self) -> Bool {
+        (self.exit == Running || self.exit == Killed)
+            || ((!self.staging || self.reported)
+                && (!(self.registered && !self.installed) || self.reported))
+    }
+
+    // Installation never replaces what someone else put in the destination.
+    fn no_clobber(self) -> Bool {
+        !self.clobbered
+    }
+
+    // A half-installed worktree keeps its staged files for inspection.
+    fn partial_keeps_staging(self) -> Bool {
+        !(self.registered && !self.installed && self.exit != Running) || self.staging
+    }
+
+    fn stopped(self) -> Bool {
+        self.phase == Stopped
+    }
+}
+
+model fixed {
+    const DEFER_PREPARE = true;
+    const DEFER_INSTALL = true;
+    const EXCLUSIVE_RENAME = true;
+    const CLEAN_AFTER_INSTALL = true;
+    const DEFER_HOOK = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_silent_leftovers, State::no_clobber, State::partial_keeps_staging];
+    terminal = State::stopped;
+}
+
+// Signals resumed just before `git worktree add`: an interrupt during
+// registration leaks staging, and one during installation leaves a
+// registered, half-installed worktree, silently. (0.6.0)
+model signal_after_registration_bug {
+    ..fixed;
+    const DEFER_INSTALL = false;
+    invariants = [State::no_silent_leftovers];
+    expect = invariant(State::no_silent_leftovers);
+}
+
+// Check, then plain rename: a file written in between is replaced. (0.6.0)
+model check_then_rename_bug {
+    ..fixed;
+    const EXCLUSIVE_RENAME = false;
+    invariants = [State::no_clobber];
+    expect = invariant(State::no_clobber);
+}
+
+// A failing hook kept staging that holds nothing to inspect, unannounced.
+// (0.6.0)
+model hook_failure_leak_bug {
+    ..fixed;
+    const CLEAN_AFTER_INSTALL = false;
+    invariants = [State::no_silent_leftovers];
+    expect = invariant(State::no_silent_leftovers);
+}
+
+// Signals resumed before post-checkout: one while the hook runs kills Twig
+// with the hook's shim and staging still on disk, unannounced. (0.6.0)
+model signal_during_hook_bug {
+    ..fixed;
+    const DEFER_HOOK = false;
+    invariants = [State::no_silent_leftovers];
+    expect = invariant(State::no_silent_leftovers);
+}
+
+// Windows: Ctrl-C is not deferred, so it leaks staging while preparing.
+model undeferred_prepare_bug {
+    ..fixed;
+    const DEFER_PREPARE = false;
+    invariants = [State::no_silent_leftovers];
+    expect = invariant(State::no_silent_leftovers);
+}

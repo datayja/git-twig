@@ -38,9 +38,6 @@ struct Case {
     prepare: Option<Prepare>,
     env: Vec<(&'static str, &'static str)>,
     bare: bool,
-    /// Staging Twig keeps by design after this form: a failed post-checkout
-    /// hook retains it for inspection (RFD0013). Everything else keeps none.
-    retained: usize,
 }
 
 fn case(label: &'static str, args: &[&'static str], route: Route) -> Case {
@@ -52,7 +49,6 @@ fn case(label: &'static str, args: &[&'static str], route: Route) -> Case {
         prepare: None,
         env: Vec::new(),
         bare: false,
-        retained: 0,
     }
 }
 
@@ -71,10 +67,6 @@ impl Case {
     }
     fn bare(mut self) -> Self {
         self.bare = true;
-        self
-    }
-    fn retains(mut self, stages: usize) -> Self {
-        self.retained = stages;
         self
     }
 }
@@ -217,13 +209,10 @@ fn differences(case: &Case) -> Result<Vec<String>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
         Err(error) => return Err(error.into()),
     };
-    // Only a native creation stages anything: where the filesystem cannot
-    // clone, Twig hands every form to stock Git before staging.
-    let expected = if native { case.retained } else { 0 };
-    if stages != expected {
-        differences.push(format!(
-            "retained {stages} staging directories, expected {expected}"
-        ));
+    // No form leaves staging behind: Git's own outcomes, refusals and
+    // failing hooks included. specs/staging_lifecycle.spock.
+    if stages != 0 {
+        differences.push(format!("retained {stages} staging directories"));
     }
     Ok(differences)
 }
@@ -1205,14 +1194,12 @@ fn post_checkout_hooks_match_git() -> Result<()> {
             git(repo, &["config", "core.hooksPath", "hooks"])?;
             Ok(())
         }),
-        case("a hook that fails", &["-b", "x", "../w"], Native)
-            .retains(1)
-            .prepared(|repo| {
-                install_hook(
-                    &repo.join(".git/hooks"),
-                    &format!("{LOGGING_HOOK}exit 23\n"),
-                )
-            }),
+        case("a hook that fails", &["-b", "x", "../w"], Native).prepared(|repo| {
+            install_hook(
+                &repo.join(".git/hooks"),
+                &format!("{LOGGING_HOOK}exit 23\n"),
+            )
+        }),
         case(
             "a hook that edits the checkout",
             &["-b", "x", "../w"],

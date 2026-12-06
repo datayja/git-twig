@@ -209,6 +209,7 @@ def save_svg(snapshot, path):
                   f'<text x="48" y="{canvas_height-28}" class="sub">Synthetic workloads on a shared host. CSV retains every level, unstable observation and incomplete group.</text>',
                   '</svg>'])
     with path.open('x') as handle:
+        # semguard: -structure/no-test-code-in-production -- a file's write, not SnapshotTests.write
         handle.write('\n'.join(parts) + '\n')
 
 
@@ -234,6 +235,7 @@ def main():
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open('x') as handle:
             json.dump(snapshot, handle, separators=(',', ':'), ensure_ascii=True)
+            # semguard: -structure/no-test-code-in-production -- a file's write, not SnapshotTests.write
             handle.write('\n')
     if args.csv:
         save_csv(snapshot, args.csv)

@@ -3,8 +3,8 @@
 ## Typed campaigns and result archives
 
 Use Bun 1.3+ to select a target and suite. Targets are small typed modules under
-`bench/{os}-{fs}/`; scheduling and provenance live in `lib/`, workload plans in
-`suites/`. Rust workers retain timing, allocation, full raw-byte verification and
+`bench/{os}-{fs}/`; scheduling, provenance and the workload plans live in
+`lib/`. Rust workers retain timing, allocation, full raw-byte verification and
 private-write checks. The `checkout` suite runs on Linux XFS/Btrfs and macOS
 APFS/default and case-sensitive images. Other existing measurement tools below
 remain independently usable.

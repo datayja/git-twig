@@ -842,33 +842,6 @@ fn git_c_main_layout_creates_a_sibling_from_head() -> Result<()> {
     clean(&f.root.join("feat-x"))
 }
 
-#[cfg(unix)]
-#[test]
-fn linked_source_retains_failed_staging_in_the_common_git_directory() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let f = Fixture::new()?;
-    if !cow_available(&f)? {
-        return Ok(()); // Nothing is staged where Twig delegates up front.
-    }
-    checked(f.add()?)?;
-    // A failed post-checkout hook retains staging; the source is linked.
-    let hook = f.source.join(".git/hooks/post-checkout");
-    fs::write(&hook, "#!/bin/sh\nexit 9\n")?;
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
-    let output = twig(
-        &f.destination(),
-        &["new", "-b", "second", "../third", "HEAD"],
-    )?;
-    assert_eq!(output.status.code(), Some(9));
-    let stages = f.stages()?;
-    assert_eq!(stages.len(), 1);
-    assert!(stages[0].starts_with(f.staging_root()));
-    assert!(f.root.join("third/.git").is_file());
-    f.assert_no_sibling_stages()?;
-    clean(&f.source)?;
-    clean(&f.destination())
-}
-
 #[test]
 fn short_help_does_not_require_git_or_a_repository() -> Result<()> {
     for args in [
@@ -1247,7 +1220,7 @@ fn executable_symlink_and_unusual_names() -> Result<()> {
 
 #[cfg(unix)]
 #[test]
-fn hooks_run_once_and_failure_retains_worktree() -> Result<()> {
+fn hooks_run_once_and_failure_keeps_the_complete_worktree() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     for failure in [false, true] {
         let f = Fixture::new()?;
@@ -1269,18 +1242,73 @@ fn hooks_run_once_and_failure_retains_worktree() -> Result<()> {
         assert!(f.destination().join(".git").is_file());
         assert!(!f.source.join("hook-output").exists());
         f.assert_no_sibling_stages()?;
-        // A native creation retains its private staging after the hook fails;
-        // a delegated one removed it when it fell back to Git.
-        if failure && cow_available(&f)? {
-            native(&output);
-            let stages = f.stages()?;
-            assert_eq!(stages.len(), 1);
-            assert_eq!(fs::metadata(&stages[0])?.permissions().mode() & 0o077, 0);
-        } else {
-            assert!(f.stages()?.is_empty());
-        }
+        // The worktree was complete before the hook ran, as with Git: staging
+        // held nothing left to inspect, so it is gone either way.
+        // specs/staging_lifecycle.spock.
+        assert!(f.stages()?.is_empty());
     }
     Ok(())
+}
+
+/// specs/staging_lifecycle.spock on Windows: Ctrl+Break (and Ctrl+C) while
+/// Twig prepares stops it before registration and removes its staging; one
+/// that lands later leaves a complete worktree. Never staging alone.
+#[cfg(windows)]
+#[test]
+fn console_interrupts_leave_no_staging_behind() -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const STATUS_CONTROL_C_EXIT: i32 = 0xC000_013Au32 as i32;
+    let f = Fixture::new()?;
+    if !cow_available(&f)? {
+        return Ok(()); // Nothing is staged where Twig delegates up front.
+    }
+    // Enough files that preparation is still running when the event lands.
+    for i in 0..2000 {
+        fs::write(f.source.join(format!("f{i}.txt")), format!("{i}\n"))?;
+    }
+    git(&f.source, &["add", "."])?;
+    git(&f.source, &["commit", "-m", "many files"])?;
+    let mut child = command(env!("CARGO_BIN_EXE_git-twig"), &f.source)
+        .args(["new", "-b", "feature", "../feature", "HEAD"])
+        .creation_flags(CREATE_NEW_PROCESS_GROUP)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while f.stages()?.is_empty() && child.try_wait()?.is_none() {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "staging never appeared"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // SAFETY: targets only the new process group of Twig and its Git children.
+    if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) } == 0 {
+        let error = std::io::Error::last_os_error();
+        child.wait()?;
+        eprintln!("no console to send Ctrl+Break through ({error}); not verified");
+        return Ok(());
+    }
+    let output = child.wait_with_output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if fs::symlink_metadata(f.destination()).is_ok() {
+        // The event landed after registration: the worktree is complete.
+        assert!(
+            output.status.success() || stderr.contains("interrupted after creating"),
+            "{stderr}"
+        );
+        clean(&f.destination())?;
+    } else {
+        assert_eq!(
+            output.status.code(),
+            Some(STATUS_CONTROL_C_EXIT),
+            "{stderr}"
+        );
+    }
+    assert!(f.stages()?.is_empty(), "{stderr}");
+    f.assert_no_sibling_stages()
 }
 
 #[test]

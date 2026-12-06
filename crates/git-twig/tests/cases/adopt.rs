@@ -428,6 +428,7 @@ fn in_place_linux_adoption_preserves_open_inode_and_private_writes() -> Result<(
     assert_eq!(&read, b"private");
     // A mapping established before adoption must still write this same inode,
     // not a detached backup left behind by a pathname replacement.
+    // SAFETY: the 4096-byte shared mapping is live; offset 16 is inside it.
     unsafe {
         *((mapping.0 as *mut u8).add(16)) = b'!';
     }

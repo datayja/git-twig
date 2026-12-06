@@ -1,4 +1,4 @@
-import { invariant, list, record, string } from "../lib/results.ts";
+import { invariant, list, record, string } from "./results.ts";
 
 export const profiles = [
   "cross-revision",

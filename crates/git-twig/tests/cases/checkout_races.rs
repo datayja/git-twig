@@ -141,12 +141,14 @@ fn writable_mapped_donor_edits_are_not_inherited() -> Result<()> {
     };
     assert_ne!(mapping, libc::MAP_FAILED);
     let result = (|| -> Result<()> {
+        // SAFETY: the 65536-byte shared mapping is live; offset 0 is inside it.
         unsafe {
             *(mapping as *mut u8) = b'b';
         }
         git(&f.source, &["add", "."])?;
         git(&f.source, &["commit", "-m", "mapped committed bytes"])?;
         // A second write through an already-dirty mapping can evade stat caches.
+        // SAFETY: as above.
         unsafe {
             *(mapping as *mut u8) = b'c';
         }
@@ -156,7 +158,9 @@ fn writable_mapped_donor_edits_are_not_inherited() -> Result<()> {
         assert_eq!(fs::read(f.destination().join("mapped"))?[0], b'b');
         clean(&f.destination())
     })();
-    assert_eq!(unsafe { libc::munmap(mapping, 65536) }, 0);
+    // SAFETY: unmaps the mapping created above, once, after its last use.
+    let unmapped = unsafe { libc::munmap(mapping, 65536) };
+    assert_eq!(unmapped, 0);
     result
 }
 

@@ -46,6 +46,7 @@ pub(super) fn open_relative(root: &File, relative: &Path, writable: bool) -> Res
         if fd < 0 {
             return Err(std::io::Error::last_os_error().into());
         }
+        // SAFETY: fd is the descriptor openat just returned; File owns it alone.
         parent = unsafe { File::from_raw_fd(fd) };
     }
     Ok(parent)

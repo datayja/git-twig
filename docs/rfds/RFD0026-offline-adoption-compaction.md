@@ -51,9 +51,12 @@ identities and each prepare/swap/retire boundary. Recovery data is never a globa
 workspace registry or an automatic cleanup sweep. Git metadata on another
 filesystem refuses compaction before anything moves. Every operation uses open
 directory handles, so the directory keeps working when adoption moves main and
-its Git directory. Once every target is compacted, or the capability probe fails
-before any move, remove it: originals are retired by then, and refused candidates
-were never installed.
+its Git directory. Once every target is compacted, compaction stops between files
+for a signal, or the capability probe fails before any move, remove it: originals
+are retired by then, and refused candidates were never installed. A signal is
+checked only before each file, never between a swap and its retirement; files
+compacted so far stay compacted, and Twig says so (amended; a signal first ended
+compaction anywhere, with no word of the journal).
 
 After relocation and Git-link repair, open each current donor/target through
 no-symlink directory-descriptor walks. Verify same device, distinct single-linked
@@ -72,7 +75,9 @@ is never briefly absent. Verify installed/displaced identities, bytes and metada
 
 Only after successful verification, close Twig's own old-file descriptor and
 retire the displaced original with `unlinkat(AT_NODELETEBUSY)`. Verify that the
-private entry is still the expected original inode before retiring it. An open
+private entry is still the expected original inode, size and mtime before
+retiring it, so a same-size write since verification is refused, not retired
+(amended; first inode and size only; specs/apfs_compaction.spock). An open
 old descriptor must prevent retirement. This guard is not a proof against all
 writable mappings or new writers; the offline contract remains mandatory.
 
@@ -110,7 +115,8 @@ hardlinks/symlinks, metadata refusal,
 no-consent refusal before moves, write-free previews and repeated adoption.
 Hold an original file descriptor open: retirement must fail, data and recovery
 copies must remain, and failure must not claim compaction success. Inject a failure
-after swap to demonstrate retained originals and useful recovery records. Check
+after swap to demonstrate retained originals and useful recovery records. Write
+the private original after verification: retirement must refuse it. Check
 index bytes and registration/HEAD before and after; verify no hooks or filters run.
 Linux remains covered by its existing native in-place tests; do not claim a Mac
 probe establishes Linux behavior or publish performance/physical savings figures

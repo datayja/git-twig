@@ -1,0 +1,135 @@
+// Installing the staged index into a new worktree (`git twig new`) while
+// another Git runs there, such as an editor's `git status` in a folder it
+// just saw appear.
+//
+// Git's protocol: a writer creates `index.lock` exclusively, reads the index,
+// writes the new one into the lock, and renames the lock over `index`. Twig
+// must not replace an index it never read, nor have its own replaced by a
+// writer that read none. RFD0013.
+//
+// Code: crates/git-twig/src/lib.rs (`finish_install`).
+
+// Twig takes `index.lock` itself, rather than checking that `index` and
+// `index.lock` are absent and then renaming over `index`.
+const LOCKED: Bool;
+
+type Owner = | Nobody | Twig | Git
+
+type Content = | Absent | Twigs | Gits
+
+type Step = | Start | Checked | Holding | Done | Refused
+
+type Writer = | Idle | Writing | Finished
+
+struct State {
+    twig: Step,
+    git: Writer,
+    lock: Owner,
+    index: Content,
+    git_read: Content,
+    lost: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            twig: Start,
+            git: Idle,
+            lock: Nobody,
+            index: Absent,
+            git_read: Absent,
+            lost: false,
+        }
+    }
+
+    // 0.6.0: refuse if either file exists...
+    action twig_checks(self) -> State {
+        require !LOCKED && self.twig == Start;
+        if self.index != Absent || self.lock != Nobody {
+            Self { ..self, twig: Refused }
+        } else {
+            Self { ..self, twig: Checked }
+        }
+    }
+
+    // ...then rename the staged index over `index`, whatever is there now.
+    action twig_renames(self) -> State {
+        require self.twig == Checked;
+        Self { ..self, index: Twigs, twig: Done, lost: self.lost || self.index != Absent }
+    }
+
+    // The fix: move the staged index into `index.lock` without replacing one.
+    action twig_locks(self) -> State {
+        require LOCKED && self.twig == Start;
+        if self.lock != Nobody {
+            Self { ..self, twig: Refused }
+        } else {
+            Self { ..self, lock: Twig, twig: Holding }
+        }
+    }
+
+    // Under the lock, an index someone wrote before it refuses installation
+    // and gives the lock back; otherwise the lock becomes the index.
+    action twig_installs(self) -> State {
+        require self.twig == Holding;
+        if self.index != Absent {
+            Self { ..self, lock: Nobody, twig: Refused }
+        } else {
+            Self { ..self, index: Twigs, lock: Nobody, twig: Done }
+        }
+    }
+
+    action git_locks(self) -> State {
+        require self.git == Idle && self.lock == Nobody;
+        Self { ..self, lock: Git, git_read: self.index, git: Writing }
+    }
+
+    // Git writes what it derived from the index it read under its lock.
+    action git_writes(self) -> State {
+        require self.git == Writing;
+        Self {
+            ..self,
+            index: Gits,
+            lock: Nobody,
+            git: Finished,
+            lost: self.lost || self.index != self.git_read,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.twig_checks(),
+            self.twig_renames(),
+            self.twig_locks(),
+            self.twig_installs(),
+            self.git_locks(),
+            self.git_writes(),
+        }
+    }
+
+    // Every index replaced was read by whoever replaced it.
+    fn no_lost_index(self) -> Bool {
+        !self.lost
+    }
+
+    fn stopped(self) -> Bool {
+        (self.twig == Done || self.twig == Refused) && self.git != Writing
+    }
+}
+
+model fixed {
+    const LOCKED = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_lost_index];
+    terminal = State::stopped;
+}
+
+// Check, then rename: a Git that locked after the check read no index, and
+// renames its own over Twig's; or one that wrote in between is replaced.
+// (0.6.0)
+model check_then_rename_bug {
+    ..fixed;
+    const LOCKED = false;
+    expect = invariant(State::no_lost_index);
+}

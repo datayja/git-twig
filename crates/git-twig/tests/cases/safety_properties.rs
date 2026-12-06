@@ -224,6 +224,226 @@ fn interrupts_before_registration_remove_staging() -> Result<()> {
     Ok(())
 }
 
+/// specs/staging_lifecycle.spock: a signal after Git registers the worktree
+/// waits until it is complete, then stops Twig before post-checkout, saying
+/// so. Nothing half-installed or staged is left behind unannounced.
+#[test]
+fn interrupts_after_registration_complete_the_worktree_and_say_so() -> Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+    for (action, signal) in [
+        (r#"kill -TERM "$PPID""#, libc::SIGTERM),
+        (r#"kill -HUP "$PPID""#, libc::SIGHUP),
+        ("(trap '' INT; kill -INT 0)", libc::SIGINT),
+    ] {
+        let f = Fixture::new()?;
+        #[cfg(target_os = "linux")]
+        if !linux_reflinks_available(&f)? {
+            continue;
+        }
+        let hook = f.source.join(".git/hooks/post-checkout");
+        fs::write(&hook, "#!/bin/sh\n: > \"$TWIG_TEST_MARKER.hook\"\n")?;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+        let before = inventory(&f.source)?;
+        let output = after_registration(&f, action)?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.signal(), Some(signal), "{action}: {stderr}");
+        assert!(
+            stderr.contains("interrupted after creating"),
+            "{action}: {stderr}"
+        );
+        assert_eq!(
+            fs::read(f.destination().join("hello.txt"))?,
+            b"hello\n",
+            "{action}: {stderr}"
+        );
+        clean(&f.destination())?;
+        assert!(!f.root.join("marker.hook").exists(), "{action}: {stderr}");
+        assert!(f.stages()?.is_empty(), "{action}: {stderr}");
+        f.assert_no_sibling_stages()?;
+        assert_eq!(registration_count(&f)?, 2);
+        assert_eq!(inventory(&f.source)?, before);
+    }
+    Ok(())
+}
+
+/// specs/staging_lifecycle.spock: a signal while post-checkout runs stops Twig
+/// waiting for it, as it stops Git, and takes staging, which holds the hook's
+/// shim, with it. The worktree is complete, and Twig says so.
+#[test]
+fn interrupts_while_post_checkout_runs_remove_staging() -> Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+    for (action, signal) in [
+        (r#"kill -TERM "$TWIG_TEST_TWIG_PID""#, libc::SIGTERM),
+        (r#"kill -HUP "$TWIG_TEST_TWIG_PID""#, libc::SIGHUP),
+        ("(trap '' INT; kill -INT 0)", libc::SIGINT),
+    ] {
+        let f = Fixture::new()?;
+        #[cfg(target_os = "linux")]
+        if !linux_reflinks_available(&f)? {
+            continue;
+        }
+        let hook = f.source.join(".git/hooks/post-checkout");
+        fs::write(
+            &hook,
+            format!("#!/bin/sh\n{action}\nsleep 1\n: > \"$TWIG_TEST_MARKER.hook\"\n"),
+        )?;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+        let before = inventory(&f.source)?;
+        // Every Git that Twig starts sees Twig as its parent.
+        let output = wrapped_twig(
+            &f,
+            "#!/bin/sh\nTWIG_TEST_TWIG_PID=$PPID\nexport TWIG_TEST_TWIG_PID\nexec \"$TWIG_TEST_REAL_GIT\" \"$@\"\n",
+            &["new", "--detach", "../feature", "HEAD"],
+        )?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.signal(), Some(signal), "{action}: {stderr}");
+        assert!(
+            stderr.contains("interrupted while post-checkout ran"),
+            "{action}: {stderr}"
+        );
+        assert_eq!(
+            fs::read(f.destination().join("hello.txt"))?,
+            b"hello\n",
+            "{action}: {stderr}"
+        );
+        clean(&f.destination())?;
+        assert!(f.stages()?.is_empty(), "{action}: {stderr}");
+        f.assert_no_sibling_stages()?;
+        assert_eq!(registration_count(&f)?, 2);
+        assert_eq!(inventory(&f.source)?, before);
+    }
+    Ok(())
+}
+
+/// A signal while Git registers: Git gives up and cleans up after itself, so
+/// nothing refers to staging and Twig removes it before stopping.
+#[test]
+fn interrupts_while_git_registers_remove_staging() -> Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+    let f = Fixture::new()?;
+    #[cfg(target_os = "linux")]
+    if !linux_reflinks_available(&f)? {
+        return Ok(());
+    }
+    let output = wrapped_twig(
+        &f,
+        r#"#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--no-checkout" ]; then
+    kill -TERM "$PPID"
+    exit 128
+  fi
+done
+exec "$TWIG_TEST_REAL_GIT" "$@"
+"#,
+        &["new", "--detach", "../feature", "HEAD"],
+    )?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.signal(), Some(libc::SIGTERM), "{stderr}");
+    assert!(f.stages()?.is_empty(), "{stderr}");
+    f.assert_no_sibling_stages()?;
+    assert!(fs::symlink_metadata(f.destination()).is_err());
+    assert_eq!(registration_count(&f)?, 1);
+    Ok(())
+}
+
+/// Another Twig can resolve main's Git directory just before adoption moves
+/// it. Twig must then fail, never recreate that directory to hold its state
+/// and lock: the lock would not exclude adoption, and the directory would
+/// block adoption's rollback. specs/adopt_layout.spock.
+#[test]
+fn state_never_recreates_a_vanished_git_directory() -> Result<()> {
+    let f = Fixture::new()?;
+    let vanished = f.root.join("moved-away/.git");
+    let output = wrapped_twig(
+        &f,
+        r#"#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--git-common-dir" ]; then
+    printf '%s\n' "$TWIG_TEST_VANISHED"
+    exit 0
+  fi
+done
+exec "$TWIG_TEST_REAL_GIT" "$@"
+"#,
+        &["new", "--detach", "../feature", "HEAD"],
+    )?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        fs::symlink_metadata(f.root.join("moved-away")).is_err(),
+        "{stderr}"
+    );
+    assert!(fs::symlink_metadata(&vanished).is_err(), "{stderr}");
+    f.assert_no_sibling_stages()?;
+    Ok(())
+}
+
+/// specs/index_install.spock: another Git in the new worktree, holding its
+/// index lock or having written its index, is never overwritten, and Twig
+/// leaves no lock of its own to block it.
+#[test]
+fn another_gits_index_is_never_replaced() -> Result<()> {
+    for (written, expected) in [
+        ("index.lock", "another Git holds index.lock"),
+        ("index", "destination index changed during installation"),
+    ] {
+        let f = Fixture::new()?;
+        #[cfg(target_os = "linux")]
+        if !linux_reflinks_available(&f)? {
+            return Ok(());
+        }
+        let action =
+            format!(r#"printf theirs > "$TWIG_TEST_SOURCE/.git/worktrees/feature/{written}""#);
+        let output = after_registration(&f, &action)?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{written}: {stderr}");
+        assert!(stderr.contains(expected), "{written}: {stderr}");
+        assert!(
+            stderr.contains("partial worktree retained"),
+            "{written}: {stderr}"
+        );
+        let git_dir = f.source.join(".git/worktrees/feature");
+        assert_eq!(fs::read(git_dir.join(written))?, b"theirs", "{written}");
+        if written == "index" {
+            assert!(fs::symlink_metadata(git_dir.join("index.lock")).is_err());
+        }
+        let stages = f.stages()?;
+        assert_eq!(stages.len(), 1, "{written}: {stderr}");
+        assert!(
+            stages[0].join("checkout/index").is_file(),
+            "{written}: {stderr}"
+        );
+    }
+    Ok(())
+}
+
+/// A failure after registration keeps staging for inspection. From a linked
+/// source it lives in the common Git directory, beside every other Twig's.
+#[test]
+fn linked_source_retains_failed_staging_in_the_common_git_directory() -> Result<()> {
+    let f = Fixture::new()?;
+    if !cow_available(&f)? {
+        return Ok(()); // Nothing is staged where Twig delegates up front.
+    }
+    checked(f.add()?)?;
+    let output = after_registration_in(
+        &f,
+        &f.destination(),
+        "touch \"$TWIG_TEST_LATE_FAILURE\"",
+        &["new", "-b", "second", "../third", "HEAD"],
+    )?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("staging retained at"), "{stderr}");
+    let stages = f.stages()?;
+    assert_eq!(stages.len(), 1, "{stderr}");
+    assert!(stages[0].starts_with(f.staging_root()));
+    assert!(f.root.join("third/.git").is_file());
+    f.assert_no_sibling_stages()?;
+    clean(&f.source)?;
+    clean(&f.destination())
+}
+
 /// Signal Twig once, while Git hashes private clones before registration.
 fn during_verification(f: &Fixture, action: &str) -> Result<Output> {
     wrapped_twig(
@@ -243,8 +463,18 @@ exec "$TWIG_TEST_REAL_GIT" "$@"
 }
 
 fn after_registration(f: &Fixture, action: &str) -> Result<Output> {
-    wrapped_twig(
+    after_registration_in(
         f,
+        &f.source,
+        action,
+        &["new", "--detach", "../feature", "HEAD"],
+    )
+}
+
+fn after_registration_in(f: &Fixture, cwd: &Path, action: &str, args: &[&str]) -> Result<Output> {
+    wrapped_twig_in(
+        f,
+        cwd,
         &format!(
             r#"#!/bin/sh
 if [ -f "$TWIG_TEST_LATE_FAILURE" ]; then
@@ -268,12 +498,16 @@ fi
 exit "$status"
 "#
         ),
-        &["new", "--detach", "../feature", "HEAD"],
+        args,
     )
 }
 
 /// Run Twig with `script` installed as the `git` found first on PATH.
 fn wrapped_twig(f: &Fixture, script: &str, args: &[&str]) -> Result<Output> {
+    wrapped_twig_in(f, &f.source, script, args)
+}
+
+fn wrapped_twig_in(f: &Fixture, cwd: &Path, script: &str, args: &[&str]) -> Result<Output> {
     let bin = f.root.join("bin");
     fs::create_dir(&bin)?;
     let wrapper = bin.join("git");
@@ -283,7 +517,7 @@ fn wrapped_twig(f: &Fixture, script: &str, args: &[&str]) -> Result<Output> {
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))?;
-    let mut child = command(env!("CARGO_BIN_EXE_git-twig"), &f.source);
+    let mut child = command(env!("CARGO_BIN_EXE_git-twig"), cwd);
     child
         .args(args)
         .env("PATH", path)
@@ -292,6 +526,7 @@ fn wrapped_twig(f: &Fixture, script: &str, args: &[&str]) -> Result<Output> {
         .env("TWIG_TEST_LATE_FAILURE", f.root.join("late-failure"))
         .env("TWIG_TEST_INTERRUPTED", f.root.join("interrupted"))
         .env("TWIG_TEST_SOURCE", &f.source)
+        .env("TWIG_TEST_VANISHED", f.root.join("moved-away/.git"))
         .env("TWIG_TEST_DESTINATION", f.destination());
     // A harness started as a background job (`cmd &`) inherits SIGINT ignored,
     // and Twig rightly leaves an ignored signal alone. Interrupt cases need the

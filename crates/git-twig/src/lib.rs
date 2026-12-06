@@ -12,6 +12,7 @@ mod native;
 mod objects;
 mod registry;
 mod remove;
+mod rename;
 mod sharing;
 mod signals;
 mod snapshot;
@@ -20,7 +21,7 @@ mod tree;
 #[cfg(windows)]
 mod windows;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     env,
     ffi::OsString,
@@ -129,7 +130,7 @@ impl AddRequest {
         } else if detach {
             index += 1;
         } else {
-            // Omitted branch has Git's branch-name inference semantics. Delegate for now.
+            // Without a branch, Git infers one from the path: delegate to Git.
             return None;
         }
         let destination = args.get(index)?;
@@ -356,10 +357,12 @@ fn install(
     prepared.policy.ensure_same(
         &checkout::Checkout::new(&prepared.root, &data, &index)?.policy(&prepared.entries)?,
     )?;
-    // Registered state is retained for inspection: from here signals terminate as
-    // before. Checked before any fallback below, so an interrupt never starts one.
+    // Checked before any fallback below, so an interrupt never starts one.
+    // Signals stay deferred until the worktree is complete or Twig stops: an
+    // interrupt never leaves a half-installed worktree or staging unannounced.
+    // specs/staging_lifecycle.spock.
     ensure!(
-        signals::resume().is_none(),
+        signals::received().is_none(),
         "interrupted before registration"
     );
     // The requested revision may name a ref that moved after preparation resolved it.
@@ -393,24 +396,64 @@ fn install(
     // Preserve Git's branch validation and registration. No fallback after this mutation.
     let status = register.status()?;
     if !status.success() {
-        // Git refused, and its own cleanup left no checkout: nothing refers to
-        // this staging, as before registration. A registered or partial
-        // destination keeps it for inspection.
+        // Git refused (or was interrupted), and its own cleanup left no
+        // checkout: nothing refers to this staging, as before registration.
+        // A registered or partial destination keeps it for inspection.
         if fs::symlink_metadata(&prepared.destination).is_err() {
             staging.cleanup("Git refused registration");
+        } else {
+            eprintln!(
+                "git-twig: Git left {} behind; staging retained at {}",
+                prepared.destination.display(),
+                prepared.stage.display()
+            );
+            // `run` removes staging on a deferred signal, which only holds
+            // while nothing refers to it.
+            if let Some(signal) = signals::resume() {
+                signals::raise(signal);
+            }
         }
         return Ok(status.code().unwrap_or(1));
     }
-    finish_install(&prepared).with_context(|| {
+    let installed = finish_install(&prepared).with_context(|| {
         format!(
             "partial worktree retained at {}; staging retained at {}; inspect before retrying",
             prepared.destination.display(),
             prepared.stage.display()
         )
-    })?;
+    });
+    if let Err(error) = installed {
+        // The partial worktree keeps its staging, so `run` must not treat a
+        // later signal as one before registration.
+        if let Some(signal) = signals::resume() {
+            eprintln!("git-twig: interrupted: {error:#}");
+            signals::raise(signal);
+        }
+        return Err(error);
+    }
+    // The worktree is complete; staging holds nothing left to inspect, hook
+    // or no hook, so it goes whatever post-checkout does. It holds the hook's
+    // shim until then, so signals stay deferred and post-checkout stops
+    // waiting for the hook at one, as Git dies at one.
     // Do not hold the registry lock across user hooks (which may invoke Twig again).
     drop(registration_lock);
-    post_checkout(cwd, &prepared)
+    let hooked = signals::received()
+        .is_none()
+        .then(|| post_checkout(cwd, &prepared));
+    staging.cleanup("worktree complete");
+    if let Some(signal) = signals::resume() {
+        let destination = prepared.destination.display();
+        match hooked {
+            None => eprintln!(
+                "git-twig: interrupted after creating {destination}; post-checkout hook not run"
+            ),
+            Some(_) => eprintln!(
+                "git-twig: interrupted while post-checkout ran; {destination} is complete"
+            ),
+        }
+        signals::raise(signal);
+    }
+    hooked.unwrap_or(Ok(0))
 }
 
 /// Runs post-checkout as `git worktree add` does: the hook Git finds from the
@@ -471,7 +514,22 @@ fn post_checkout(cwd: &Path, prepared: &Prepared) -> Result<i32> {
         Some(parameters) => command.env("GIT_TWIG_CONFIG_PARAMETERS", parameters),
         None => command.env_remove("GIT_TWIG_CONFIG_PARAMETERS"),
     };
-    Ok(command.status()?.code().unwrap_or(1))
+    wait_unless_interrupted(command)
+}
+
+/// Waits for `command` until a deferred signal arrives, then stops waiting
+/// and leaves it running, as Git leaves a hook when a signal ends Git.
+fn wait_unless_interrupted(mut command: Command) -> Result<i32> {
+    let mut child = command.spawn()?;
+    let mut pause = std::time::Duration::from_millis(1);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.code().unwrap_or(1));
+        }
+        ensure!(signals::received().is_none(), "interrupted");
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(50));
+    }
 }
 
 const POST_CHECKOUT_SHIM: &str = r#"#!/bin/sh
@@ -555,8 +613,19 @@ fn state_directory(root: &Path) -> Result<PathBuf> {
             .stdout,
     )?;
     let state_dir = common_dir.join("twigs");
-    fs::create_dir_all(&state_dir)?;
+    ensure_directory(&state_dir)?;
     Ok(state_dir)
+}
+
+/// Create `path` unless it exists, never its parents. Twig's state lives in a
+/// Git directory that adoption may move after Git named it; recreating that
+/// directory would give a second registration lock that excludes nothing, and
+/// a folder that blocks adoption's rollback. specs/adopt_layout.spock.
+fn ensure_directory(path: &Path) -> Result<()> {
+    match fs::create_dir(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        result => result.with_context(|| format!("cannot create {}", path.display())),
+    }
 }
 
 fn lock_registration(root: &Path) -> Result<fs::File> {
@@ -588,24 +657,34 @@ fn finish_install(prepared: &Prepared) -> Result<()> {
     for entry in fs::read_dir(&data)? {
         let entry = entry?;
         let target = prepared.destination.join(entry.file_name());
-        ensure!(
-            fs::symlink_metadata(&target).is_err(),
-            "destination changed during installation"
-        );
-        fs::rename(entry.path(), target)?;
+        // No-replace, not check-then-rename: whatever appears in the
+        // destination after Git creates it is never overwritten.
+        rename::exclusive(&entry.path(), &target)
+            .context("destination changed during installation")?;
     }
     // The staged index already records what verification read. Installing it,
     // rather than building an empty one, spares the first status a second read.
     let git_dir = output_path(
         checked(git(&prepared.destination).args(["rev-parse", "--absolute-git-dir"]))?.stdout,
     )?;
-    for name in ["index", "index.lock"] {
-        ensure!(
-            fs::symlink_metadata(git_dir.join(name)).is_err(),
-            "destination index changed during installation"
-        );
+    // Git's protocol: only whoever holds index.lock writes the index. Hold it,
+    // so another Git in the new worktree (an editor's status) neither has its
+    // index replaced nor replaces this one with what it read before.
+    // specs/index_install.spock.
+    let lock = git_dir.join("index.lock");
+    rename::exclusive(&index, &lock)
+        .context("destination index changed during installation: another Git holds index.lock")?;
+    if fs::symlink_metadata(git_dir.join("index")).is_ok() {
+        rename::exclusive(&lock, &index).with_context(|| {
+            format!(
+                "destination index changed during installation; once no Git runs there, remove {}",
+                lock.display()
+            )
+        })?;
+        bail!("destination index changed during installation");
     }
-    fs::rename(&index, git_dir.join("index"))?;
+    // semguard: -no-replacing-rename -- Git's protocol lets index.lock's holder replace the index
+    fs::rename(&lock, git_dir.join("index"))?;
     // Moving a top-level entry changes its own ctime. Git rehashes only those.
     checked(git(&prepared.destination).args([
         "-c",

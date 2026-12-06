@@ -4,7 +4,7 @@ import xfs from "../linux-xfs/target.ts";
 import btrfs from "../linux-btrfs/target.ts";
 import apfs from "../macos-apfs/target.ts";
 import apfsCaseSensitive from "../macos-apfs-case-sensitive/target.ts";
-import { profiles, type Fixture } from "../suites/checkout.ts";
+import { profiles, type Fixture } from "./checkout.ts";
 
 export const targets = [xfs, btrfs, apfs, apfsCaseSensitive];
 export interface Config {

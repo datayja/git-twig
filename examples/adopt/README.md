@@ -96,7 +96,7 @@ that authorizes later replacement; concurrent changes remain possible.
 CARGO_TARGET_DIR=target/build cargo test -p git-twig adopt
 # On an independently provisioned disposable reflink-enabled XFS or Btrfs mount:
 TWIG_TEST_REQUIRE_NATIVE=1 TWIG_TEST_FIXTURE_ROOT=/owned/test-mount \
-  CARGO_TARGET_DIR=target/build cargo test -p git-twig adopt -- --include-ignored
+  CARGO_TARGET_DIR=target/build cargo test -p git-twig -- --include-ignored adopt kernel_rejects_changed_bytes
 ```
 
 The two Linux dedupe-specific tests are explicitly ignored by default: clone

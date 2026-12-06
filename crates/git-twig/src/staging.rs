@@ -19,7 +19,7 @@ impl Staging {
     pub fn create(&mut self, root: &Path, destination: &Path) -> Result<PathBuf> {
         let destination_parent = destination.parent().context("destination has no parent")?;
         let parent = crate::state_directory(root)?.join("staging");
-        fs::create_dir_all(&parent)?;
+        crate::ensure_directory(&parent)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -54,6 +54,7 @@ impl Staging {
             bootstrap.display()
         ));
         let checkout = container.join("checkout");
+        // semguard: -no-replacing-rename -- this invocation created the private container exclusively
         fs::rename(&bootstrap, &checkout).with_context(|| {
             format!(
                 "cannot relocate empty staging {} into {}",

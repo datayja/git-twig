@@ -16,6 +16,13 @@ describe changes from this baseline after they are implemented and verified.
   the repository, and what the post-checkout hook saw. Each form also states
   whether Twig must clone it natively or delegate it. It runs on macOS, Linux
   and Windows.
+- `specs/` models how creation, adoption, compaction and index installation
+  behave under interrupts, crashes and concurrent writers, with
+  [spock](https://spock.leostera.dev). Each fix below that came from a model
+  keeps a model of the old design, which must still find the bug. CI checks
+  the models, and [semguard](https://semguard.leostera.dev) checks the code
+  against its packs and two project rules: no `create_dir_all` and no
+  replacing rename in Twig's own code, unless the line says why.
 
 ### Changed
 
@@ -76,6 +83,39 @@ describe changes from this baseline after they are implemented and verified.
   back to stock Git, as on Linux filesystems without reflinks: its staging is
   removed before Git starts, even if Git then fails. `--detach` at an ambiguous name
   shows Git's warning, as stock Git does.
+- Interrupting `git twig new` once Git starts registering no longer leaves
+  anything behind unannounced. Twig stopped deferring signals there, so Ctrl+C
+  while Git registered left staging behind, and one while files moved in left
+  a registered, half-installed worktree, both silently. Now a signal while Git
+  registers removes staging when Git leaves no checkout; one later lets the
+  worktree finish and says so; and one while post-checkout runs stops Twig
+  waiting, as it stops Git, and takes staging with it. Twig still terminates by
+  the signal.
+- Windows: Ctrl+C and Ctrl+Break while `git twig new` prepares remove its
+  staging. Windows had no deferral, so any interrupt there left staging behind.
+- A failing post-checkout hook no longer leaves staging behind. The worktree
+  is complete and kept, as Git keeps it, so staging held nothing to inspect.
+- Installing staged files and the index never replaces what someone else
+  wrote. Files moved in with a check, then a plain rename, so one written in
+  between was overwritten; they now move with a rename that refuses an
+  occupied path. The index is installed through `index.lock`, as Git writes
+  it, so an editor's `git status` in the new worktree can neither lose its
+  index to Twig's nor replace Twig's with one it read before.
+- Interrupting `git twig adopt` no longer leaves checkouts parked in
+  `.twig/adopt-*` without a word. A signal while checkouts move finishes or
+  rolls back the layout, as an error would, and says which; one later stops
+  APFS compaction between files and skips sharing, saying so.
+- Twig no longer recreates a Git directory that `git twig adopt` has moved
+  away. It created its state directory with every missing parent, so a
+  concurrent `git twig new` could recreate main's Git directory: its lock then
+  excluded nothing, and the directory blocked adoption's rollback.
+- APFS compaction refuses to retire an original written after verification
+  with the same size. It checked only the file's identity and size, so that
+  write was deleted with the original; it now checks the modification time too.
+- CI now runs Linux's test that the kernel rejects bytes changed after Twig
+  compared them, and macOS's exFAT staging test. Both were ignored by default,
+  and no CI step selected them. Third-party GitHub Actions are pinned to
+  commits.
 
 ## [0.6.0] — 2026-11-23
 

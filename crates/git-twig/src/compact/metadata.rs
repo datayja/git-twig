@@ -45,6 +45,7 @@ fn acl(file: &File) -> Result<Vec<u8>> {
         "unsupported ACL size"
     );
     let mut bytes = vec![0; length as usize];
+    // SAFETY: bytes holds `length` writable bytes; the ACL handle is live.
     let copied = unsafe { acl_copy_ext(bytes.as_mut_ptr().cast(), value.0, length) };
     ensure!(copied == length, "cannot serialize target ACL");
     Ok(bytes)
@@ -57,6 +58,7 @@ fn xattrs(file: &File) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
         "unsupported xattr names"
     );
     let mut names = vec![0u8; length as usize];
+    // SAFETY: names holds names.len() writable bytes; file is a live descriptor.
     let actual =
         unsafe { libc::flistxattr(file.as_raw_fd(), names.as_mut_ptr().cast(), names.len(), 0) };
     ensure!(actual == length, "xattr names changed during inspection");
@@ -68,6 +70,7 @@ fn xattrs(file: &File) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
             "compressed files are not compacted"
         );
         let name = CString::new(raw)?;
+        // SAFETY: a NUL-terminated name; null/zero queries only its value's size.
         let length = unsafe {
             libc::fgetxattr(
                 file.as_raw_fd(),
@@ -87,6 +90,7 @@ fn xattrs(file: &File) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
             "target metadata exceeds 1 MiB limit"
         );
         let mut bytes = vec![0u8; length as usize];
+        // SAFETY: bytes holds bytes.len() writable bytes for the named value.
         let actual = unsafe {
             libc::fgetxattr(
                 file.as_raw_fd(),
@@ -105,12 +109,14 @@ fn xattrs(file: &File) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
 
 pub(super) fn ensure_private_directory(file: &File) -> Result<()> {
     let stat = file.metadata()?;
+    // SAFETY: geteuid has no preconditions.
+    let user = unsafe { libc::geteuid() };
     // Darwin inherited ACLs can grant access despite mode 0700. Refuse them
     // before writing journals or candidate bytes; never chmod an existing parent.
     ensure!(
         stat.is_dir()
             && stat.mode() & 0o777 == 0o700
-            && stat.uid() == unsafe { libc::geteuid() }
+            && stat.uid() == user
             && acl(file)?.is_empty(),
         "recovery directory is not private (owner, mode or inherited ACL)"
     );
@@ -177,8 +183,10 @@ impl Metadata {
     pub fn copy_to(&self, target: &File, candidate: &File) -> Result<()> {
         // Only the new, private candidate is made writable/cleared of donor flags.
         // Existing target and donor permissions/flags are never changed.
+        // SAFETY: candidate is a live descriptor of Twig's own private file.
         let cleared = unsafe { libc::fchflags(candidate.as_raw_fd(), 0) };
         ensure!(cleared == 0, "cannot clear candidate donor flags");
+        // SAFETY: as above.
         let writable = unsafe { libc::fchmod(candidate.as_raw_fd(), 0o600) };
         ensure!(
             writable == 0,

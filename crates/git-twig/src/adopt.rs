@@ -19,13 +19,6 @@ enum Sharing {
     MoveOnly,
 }
 
-/// Constructed only after this module receives explicit offline consent. This
-/// records the owner\'s assertion, not proof of exclusive kernel ownership.
-#[cfg(target_os = "macos")]
-pub(super) struct OfflineConsent {
-    _confirmed: (),
-}
-
 struct Request {
     root: Option<PathBuf>,
     target: Option<PathBuf>,
@@ -683,7 +676,7 @@ mod layout {
         let compaction = if sharing == Sharing::Compact {
             Some(crate::compact::Session::new(
                 &plan.repository.main,
-                OfflineConsent { _confirmed: () },
+                crate::compact::OfflineConsent::asserted_by_owner(),
             )?)
         } else {
             None
@@ -703,26 +696,65 @@ mod layout {
         drop(lock);
         #[cfg(not(windows))]
         let _lock = lock;
-        apply(&plan)?;
-        crate::checked(
-            git(&plan.main_destination)
-                .args(["config", "--local", ROOT_KEY])
-                .arg(&plan.root),
-        ).context("layout was adopted, but saving the root failed; worktree files remain at the displayed destinations")?;
+        // A signal while checkouts move must not leave them parked: finish
+        // what can be finished, or roll back, then stop by it.
+        crate::signals::defer();
+        let adopted = apply(&plan).and_then(|()| {
+            crate::checked(
+                git(&plan.main_destination)
+                    .args(["config", "--local", ROOT_KEY])
+                    .arg(&plan.root),
+            ).context("layout was adopted, but saving the root failed; worktree files remain at the displayed destinations")?;
+            Ok(())
+        });
+        if let Err(error) = adopted {
+            // Nothing was compacted: the session holds only its journal.
+            #[cfg(target_os = "macos")]
+            if let Some(session) = compaction {
+                session.finish();
+            }
+            if let Some(signal) = crate::signals::resume() {
+                eprintln!("git-twig: interrupted: {error:#}");
+                crate::signals::raise(signal);
+            }
+            return Err(error);
+        }
         if plan.moves.is_empty() {
             println!("Worktrees are already in this layout; nothing moved.");
         } else {
             println!("Layout adopted. Saved worktrees directory: {:?}", plan.root);
         }
+        // Offline compaction stops between files for a deferred signal.
         #[cfg(target_os = "macos")]
         if let Some(mut session) = compaction {
             session.relocated(&plan.repository.main, &plan.main_destination);
+            let mut compacted = Ok(());
             for target in plan.targets(true) {
-                session
-                    .compact(&plan.main_destination, &target)?
-                    .show(&target, false);
+                match session.compact(&plan.main_destination, &target) {
+                    Ok(summary) => {
+                        summary.show(&target, false);
+                        if summary.interrupted {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        compacted = Err(error);
+                        break;
+                    }
+                }
+            }
+            if let Err(error) = compacted {
+                if let Some(signal) = crate::signals::resume() {
+                    eprintln!("git-twig: interrupted: {error:#}");
+                    crate::signals::raise(signal);
+                }
+                return Err(error);
             }
             session.finish();
+        }
+        if let Some(signal) = crate::signals::resume() {
+            eprintln!("git-twig: interrupted after adopting the layout; sharing skipped");
+            crate::signals::raise(signal);
         }
         if sharing != Sharing::MoveOnly {
             share_after_move(&plan);
@@ -897,7 +929,7 @@ mod layout {
             let vacant = self.path.join("probe-vacant");
             fs::create_dir(&from)?;
             fs::create_dir(&occupied)?;
-            match rename_exclusive(&from, &occupied) {
+            match crate::rename::exclusive(&from, &occupied) {
                 Err(error)
                     if error
                         .downcast_ref::<io::Error>()
@@ -905,7 +937,7 @@ mod layout {
                 Err(error) => return Err(error),
                 Ok(()) => bail!("filesystem ignored exclusive rename for an occupied directory"),
             }
-            rename_exclusive(&from, &vacant)?;
+            crate::rename::exclusive(&from, &vacant)?;
             // These are newly-created, empty probe directories, never user paths.
             fs::remove_dir(&occupied)?;
             fs::remove_dir(&vacant)?;
@@ -924,8 +956,9 @@ mod layout {
             Ok(())
         }
         fn rename(&mut self, from: &Path, to: &Path) -> Result<()> {
+            interruption()?;
             self.record("rename-intent", from, to)?;
-            rename_exclusive(from, to).with_context(|| {
+            crate::rename::exclusive(from, to).with_context(|| {
                 if cfg!(windows) {
                     format!(
                         "cannot move {from:?} to {to:?}; Windows cannot move a directory while a program has a file open in it or uses it as its current directory, so close editors, terminals and builds there first"
@@ -951,6 +984,7 @@ mod layout {
             if let Some(parent) = path.parent() {
                 self.directory(parent)?;
             }
+            interruption()?;
             self.record("mkdir-intent", path, path)?;
             fs::create_dir(path)?;
             self.undo.push(Undo::Directory(path.into()));
@@ -961,7 +995,7 @@ mod layout {
                 match action {
                     Undo::Rename { from, to } => {
                         self.record("rollback-intent", &to, &from)?;
-                        rename_exclusive(&to, &from)?;
+                        crate::rename::exclusive(&to, &from)?;
                         self.record("rolled-back", &to, &from)?;
                     }
                     Undo::Directory(path) => {
@@ -973,6 +1007,13 @@ mod layout {
         }
     }
 
+    /// While checkouts move, SIGHUP, SIGINT and SIGTERM are deferred: one that
+    /// arrived stops the next forward step, as an ordinary error rolls back.
+    /// Rollback itself never stops for one. specs/adopt_layout.spock.
+    fn interruption() -> Result<()> {
+        ensure!(crate::signals::received().is_none(), "interrupted");
+        Ok(())
+    }
     fn repair(main: &Path, peers: impl Iterator<Item = PathBuf>) -> Result<()> {
         crate::checked(
             git(main)
@@ -1003,6 +1044,7 @@ mod layout {
             for (m, temporary) in parked {
                 transaction.rename(&temporary, &m.to)?;
             }
+            interruption()?;
             let paths = plan.repository.records.iter().map(|r| {
                 plan.moves
                     .iter()
@@ -1037,44 +1079,6 @@ mod layout {
                 transaction.path
             ),
         }
-    }
-
-    /// Never use ordinary rename here: a destination appearing after preview
-    /// must cause failure, not replacement of an existing directory or symlink.
-    #[cfg(windows)]
-    fn rename_exclusive(from: &Path, to: &Path) -> Result<()> {
-        crate::windows::rename_exclusive(from, to).context("atomic no-replace rename failed")
-    }
-    #[cfg(unix)]
-    fn rename_exclusive(from: &Path, to: &Path) -> Result<()> {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        let from = CString::new(from.as_os_str().as_bytes())?;
-        let to = CString::new(to.as_os_str().as_bytes())?;
-        #[cfg(target_os = "macos")]
-        let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
-        // The raw system call, because musl 1.2.5 (Rust's static Linux targets)
-        // and glibc before 2.28 have no renameat2 wrapper to link. Issue #13.
-        #[cfg(target_os = "linux")]
-        let result = unsafe {
-            libc::syscall(
-                libc::SYS_renameat2,
-                libc::AT_FDCWD,
-                from.as_ptr(),
-                libc::AT_FDCWD,
-                to.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        let result = {
-            let _ = (from, to);
-            bail!("atomic no-replace relocation unavailable")
-        };
-        // SAFETY: paths are NUL-terminated and both APIs atomically refuse an occupied destination.
-        if result != 0 {
-            return Err(io::Error::last_os_error()).context("atomic no-replace rename failed");
-        }
-        Ok(())
     }
 }
 

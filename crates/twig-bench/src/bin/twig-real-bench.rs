@@ -1292,8 +1292,9 @@ mod platform {
     pub fn self_cpu_ms() -> Result<f64> {
         let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
         // SAFETY: usage points to writable rusage storage; RUSAGE_SELF excludes CLI children.
+        let status = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
         ensure!(
-            unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0,
+            status == 0,
             "getrusage failed: {}",
             std::io::Error::last_os_error()
         );
@@ -1346,8 +1347,9 @@ mod platform {
         let path = std::ffi::CString::new(mount.as_os_str().as_bytes())?;
         let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
         // SAFETY: path is a live C string; stat points to writable storage of the required size.
+        let status = unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) };
         ensure!(
-            unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } == 0,
+            status == 0,
             "statvfs failed: {}",
             std::io::Error::last_os_error()
         );

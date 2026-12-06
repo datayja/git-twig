@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import type { parse } from "./config.ts";
 import { environment, execute } from "./process.ts";
 import { allocate, digest, invariant, save } from "./results.ts";
-import { parseFixtures, plan, verify } from "../suites/checkout.ts";
+import { parseFixtures, plan, verify } from "./checkout.ts";
 
 type Config = ReturnType<typeof parse>;
 type State =
