@@ -2,7 +2,49 @@
 //! links and directories alike. A path that appears after a check must make the
 //! rename fail, never be replaced. specs/staging_lifecycle.spock, RFD0025.
 use anyhow::{Context, Result};
-use std::path::Path;
+use std::{fs, io, path::Path};
+
+/// As `exclusive` where the filesystem refuses an occupied destination
+/// atomically. Where it cannot (NFS, FUSE such as ntfs-3g, FAT), a check just
+/// before a plain rename, which a writer racing it can still beat. Adoption,
+/// which moves whole checkouts, uses `exclusive` and refuses there instead.
+pub(crate) fn exclusive_where_supported(from: &Path, to: &Path) -> Result<()> {
+    checked_where_unsupported(exclusive(from, to), from, to)
+}
+
+fn checked_where_unsupported(attempt: Result<()>, from: &Path, to: &Path) -> Result<()> {
+    let Err(error) = attempt else {
+        return Ok(());
+    };
+    if !unsupported(&error) {
+        return Err(error);
+    }
+    crate::trace("no-replace rename unsupported here: checking the destination, then renaming");
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists)).context("destination exists");
+    }
+    // semguard: -no-replacing-rename -- the filesystem has no no-replace rename; checked just above
+    fs::rename(from, to).context("rename failed")
+}
+
+/// The filesystem, or the kernel, has no no-replace rename.
+fn unsupported(error: &anyhow::Error) -> bool {
+    let Some(code) = error
+        .downcast_ref::<io::Error>()
+        .and_then(io::Error::raw_os_error)
+    else {
+        return false;
+    };
+    #[cfg(target_os = "linux")]
+    return [libc::EINVAL, libc::ENOSYS, libc::EOPNOTSUPP].contains(&code);
+    #[cfg(target_os = "macos")]
+    return [libc::ENOTSUP, libc::EINVAL].contains(&code);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = code;
+        false
+    }
+}
 
 #[cfg(windows)]
 pub(crate) fn exclusive(from: &Path, to: &Path) -> Result<()> {
@@ -73,6 +115,33 @@ mod tests {
         assert_eq!(fs::read(root.join("moved-file"))?, b"staged\n");
         assert!(root.join("moved-dir").is_dir());
         assert!(!root.join("file").exists() && !root.join("dir").exists());
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    /// NFS, FUSE and FAT reject the no-replace flag: installation still
+    /// moves into a vacant path, and refuses one already occupied.
+    #[cfg(unix)]
+    #[test]
+    fn filesystems_without_no_replace_renames_check_first() -> Result<()> {
+        let root = scratch("unsupported")?;
+        let unsupported = || -> Result<()> {
+            Err(io::Error::from_raw_os_error(libc::EINVAL)).context("no-replace rename failed")
+        };
+        fs::write(root.join("staged"), "staged\n")?;
+        fs::write(root.join("theirs"), "theirs\n")?;
+        assert!(refused(checked_where_unsupported(
+            unsupported(),
+            &root.join("staged"),
+            &root.join("theirs")
+        )));
+        assert_eq!(fs::read(root.join("theirs"))?, b"theirs\n");
+        checked_where_unsupported(unsupported(), &root.join("staged"), &root.join("moved"))?;
+        assert_eq!(fs::read(root.join("moved"))?, b"staged\n");
+        // Any other failure stays a failure.
+        let denied = Err(io::Error::from_raw_os_error(libc::EACCES)).context("denied");
+        assert!(checked_where_unsupported(denied, &root.join("moved"), &root.join("x")).is_err());
+        assert!(!root.join("x").exists());
         fs::remove_dir_all(&root)?;
         Ok(())
     }

@@ -233,7 +233,9 @@ fn interrupts_after_registration_complete_the_worktree_and_say_so() -> Result<()
     for (action, signal) in [
         (r#"kill -TERM "$PPID""#, libc::SIGTERM),
         (r#"kill -HUP "$PPID""#, libc::SIGHUP),
-        ("(trap '' INT; kill -INT 0)", libc::SIGINT),
+        // The Git wrapper ignores it too: dash, Linux's sh, would otherwise
+        // die of it before passing on Git's success; bash waits.
+        ("trap '' INT; kill -INT 0", libc::SIGINT),
     ] {
         let f = Fixture::new()?;
         #[cfg(target_os = "linux")]

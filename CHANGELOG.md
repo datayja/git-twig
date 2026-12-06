@@ -98,8 +98,9 @@ describe changes from this baseline after they are implemented and verified.
 - Installing staged files and the index never replaces what someone else
   wrote. Files moved in with a check, then a plain rename, so one written in
   between was overwritten; they now move with a rename that refuses an
-  occupied path. The index is installed through `index.lock`, as Git writes
-  it, so an editor's `git status` in the new worktree can neither lose its
+  occupied path, wherever the filesystem has one (not NFS or FUSE, where Twig
+  still checks first). The index is installed through `index.lock`, as Git
+  writes it, so an editor's `git status` in the new worktree can neither lose its
   index to Twig's nor replace Twig's with one it read before.
 - Interrupting `git twig adopt` no longer leaves checkouts parked in
   `.twig/adopt-*` without a word. A signal while checkouts move finishes or

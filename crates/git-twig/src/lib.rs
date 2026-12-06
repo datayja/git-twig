@@ -659,7 +659,7 @@ fn finish_install(prepared: &Prepared) -> Result<()> {
         let target = prepared.destination.join(entry.file_name());
         // No-replace, not check-then-rename: whatever appears in the
         // destination after Git creates it is never overwritten.
-        rename::exclusive(&entry.path(), &target)
+        rename::exclusive_where_supported(&entry.path(), &target)
             .context("destination changed during installation")?;
     }
     // The staged index already records what verification read. Installing it,
@@ -671,11 +671,21 @@ fn finish_install(prepared: &Prepared) -> Result<()> {
     // so another Git in the new worktree (an editor's status) neither has its
     // index replaced nor replaces this one with what it read before.
     // specs/index_install.spock.
+    // Created exclusively, as Git creates it, which every filesystem supports.
     let lock = git_dir.join("index.lock");
-    rename::exclusive(&index, &lock)
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
         .context("destination index changed during installation: another Git holds index.lock")?;
+    // semguard: -no-replacing-rename -- replaces only the lock file created just above
+    if let Err(error) = fs::rename(&index, &lock) {
+        let _ = fs::remove_file(&lock);
+        return Err(error).context("cannot install the index");
+    }
     if fs::symlink_metadata(git_dir.join("index")).is_ok() {
-        rename::exclusive(&lock, &index).with_context(|| {
+        // semguard: -no-replacing-rename -- back to the private staging path it just left
+        fs::rename(&lock, &index).with_context(|| {
             format!(
                 "destination index changed during installation; once no Git runs there, remove {}",
                 lock.display()

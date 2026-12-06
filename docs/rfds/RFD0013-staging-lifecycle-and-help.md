@@ -48,11 +48,15 @@ failure retains its worktree and staging. A failing post-checkout hook keeps the
 worktree and its exit status, as Git does, but the worktree is complete, so
 staging holds nothing to inspect and goes (amended; first retained, unannounced).
 Moving staged files into the destination never replaces a path that appeared
-there after Git created it (amended; first checked, then renamed). The staged
-index moves into the new worktree's Git directory through `index.lock`, which
-Twig holds as any Git writer does: another Git there, such as an editor's status,
-neither has its index replaced nor replaces Twig's with one it read before
-(amended; first checked, then renamed; specs/index_install.spock). When Git refuses
+there after Git created it, where the filesystem refuses an occupied destination
+atomically (APFS, ReFS, NTFS, XFS, Btrfs, ext4). Elsewhere, such as NFS or FUSE,
+Twig checks just before a plain rename, which a racing writer can still beat
+(amended; first checked, then renamed everywhere). The staged index moves into
+the new worktree's Git directory through `index.lock`, which Twig creates
+exclusively, as any Git writer does, on every filesystem: another Git there,
+such as an editor's status, neither has its index replaced nor replaces Twig's
+with one it read before (amended; first checked, then renamed;
+specs/index_install.spock). When Git refuses
 registration (a registered but missing destination, an ambiguous start point,
 an upstream two remotes claim, a branch name another one blocks) and its own
 cleanup leaves no destination, nothing refers to the staged files and Git's
