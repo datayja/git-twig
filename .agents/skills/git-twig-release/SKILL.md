@@ -113,9 +113,9 @@ git rev-parse "$TAG^{commit}"
 Never move/recreate a published tag. Avoid unrelated main changes until the crate
 is published from this commit.
 
-The tag workflow builds macOS arm64/x86_64 and Linux x86_64. Linux archives must
-keep the Ubuntu 22.04/glibc 2.35 build baseline; newer host glibc can create unusable
-downloads even when source tests pass. Notes and formula must be generated from
+The tag workflow builds macOS arm64/x86_64 and Linux x86_64/arm64. Linux archives
+are static musl binaries: verify each one is statically linked, because host
+glibc no longer constrains the download. Notes and formula must be generated from
 the immutable tag, not whichever main commit exists when publication runs.
 
 Find the run for this exact tag commit, not an older successful release run.
@@ -142,8 +142,9 @@ To reuse the integration suite without changing tracked test code:
 
 On Apple Silicon, x86_64 checks under Rosetta are **not native Intel hardware**
 validation. Linux Docker tests on a Mac are **not remote bare-metal Linux** tests.
-Also run the published Linux executable inside Ubuntu 22.04 to catch glibc loader
-errors. Keep fixtures/images under ignored target paths; cleanup requires approval.
+Also run the published Linux executable inside a minimal image such as Alpine or
+Debian to catch loader or libc errors. Keep fixtures/images under ignored target
+paths; cleanup requires approval.
 
 ## 6. Publish the crate, then finish GitHub publication
 

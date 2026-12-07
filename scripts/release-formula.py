@@ -11,8 +11,8 @@ if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
 targets = [
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
-    "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
 ]
 stanzas = {}
 for target in targets:
@@ -40,10 +40,10 @@ print(f'''class GitTwig < Formula
 
   on_linux do
     on_intel do
-      {stanzas["x86_64-unknown-linux-gnu"]}
+      {stanzas["x86_64-unknown-linux-musl"]}
     end
     on_arm do
-      {stanzas["aarch64-unknown-linux-gnu"]}
+      {stanzas["aarch64-unknown-linux-musl"]}
     end
   end
 

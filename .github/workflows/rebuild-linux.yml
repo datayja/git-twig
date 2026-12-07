@@ -1,4 +1,4 @@
-name: rebuild Linux release archive
+name: rebuild portable Linux release archive
 on:
   workflow_dispatch:
     inputs:
@@ -19,33 +19,38 @@ jobs:
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build tagged source with the LTS glibc baseline
+      - name: Build tagged source as a static x86_64 musl binary
         env:
           TARGET_TAG: ${{ inputs.tag }}
         run: |
           python3 scripts/check-release-version.py "${TARGET_TAG#v}"
           cargo test --workspace --locked
-          cargo build --release --locked -p git-twig --target x86_64-unknown-linux-gnu
+          cargo build --release --locked -p git-twig --target x86_64-unknown-linux-musl
+          file target/x86_64-unknown-linux-musl/release/git-twig | tee /dev/stderr | grep -q 'static'
           mkdir package dist
-          cp target/x86_64-unknown-linux-gnu/release/git-twig LICENSE README.md CHANGELOG.md crates/git-twig/man/git-twig.1 package/
-          tar -czf "dist/git-twig-${TARGET_TAG}-x86_64-unknown-linux-gnu.tar.gz" -C package .
-          python3 -c 'import json,os,subprocess,pathlib; pathlib.Path("dist/build-info.json").write_text(json.dumps({"tag":os.environ["TARGET_TAG"],"sourceCommit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"baseline":"Ubuntu 22.04 / glibc 2.35"},indent=2)+"\n")'
-      - name: Require clean CLI output on older glibc
+          cp target/x86_64-unknown-linux-musl/release/git-twig LICENSE README.md CHANGELOG.md crates/git-twig/man/git-twig.1 package/
+          tar -czf "dist/git-twig-${TARGET_TAG}-x86_64-unknown-linux-musl.tar.gz" -C package .
+          python3 -c 'import json,os,subprocess,pathlib; pathlib.Path("dist/build-info.json").write_text(json.dumps({"tag":os.environ["TARGET_TAG"],"sourceCommit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"baseline":"static musl (x86_64-unknown-linux-musl)"},indent=2)+"\n")'
+      - name: Require clean CLI output on minimal images
         run: |
-          docker run --name glibc-compat -v "$PWD/package:/artifact:ro" debian:bookworm-slim sh -ec '
-            /artifact/git-twig --version > /tmp/version 2>/tmp/error
-            test ! -s /tmp/error
-            PATH=/no/git /artifact/git-twig skill > /tmp/skill 2>/tmp/error
-            test ! -s /tmp/error
-          '
+          for image in alpine:3.20 debian:bookworm-slim; do
+            docker run --rm -v "$PWD/package:/artifact:ro" "$image" sh -ec '
+              /artifact/git-twig --version > /tmp/version 2>/tmp/error
+              test ! -s /tmp/error
+              PATH=/no/git /artifact/git-twig skill > /tmp/skill 2>/tmp/error
+              test ! -s /tmp/error
+            '
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: rebuilt-linux
           path: dist/*
   publish:
     needs: build
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write

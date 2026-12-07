@@ -35,14 +35,15 @@ npm already has. SHA256SUMS uses archive
 basenames so a download can be checked with `sha256sum -c SHA256SUMS`. Native CoW supports macOS/APFS, Linux on Btrfs or
 reflink-enabled XFS, and Windows ReFS including Dev Drive; unsupported filesystems
 (including NTFS) delegate to Git. The Windows binary is not Authenticode-signed. macOS binaries are
-not signed/notarized yet. Linux prebuilt archives are built on Ubuntu 22.04
-(glibc 2.35); source installs remain available for other libc environments.
+not signed/notarized yet. Linux prebuilt archives are static musl binaries, so
+they run on any distribution with a compatible kernel regardless of its glibc
+version; source installs remain available for other libc environments.
 
-To repair an existing Linux archive without changing its source tag, dispatch
-`rebuild-linux.yml`. It checks older-glibc CLI output, requires the release
-environment approval, and preserves superseded assets under unique names rather
-than deleting them. The replacement checksum list and Homebrew formula are
-published together.
+To republish a portable Linux archive without changing its source tag, dispatch
+`rebuild-linux.yml`. It verifies the static binary on Alpine and Debian, requires
+the release environment approval, and preserves superseded assets under unique
+names rather than deleting them. The replacement checksum list and Homebrew
+formula are published together.
 
 Homebrew needs the explicit remote because the repository is not named
 homebrew-git-twig:

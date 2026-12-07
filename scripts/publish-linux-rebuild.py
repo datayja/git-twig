@@ -37,16 +37,20 @@ def main():
     build = json.loads((directory / "build-info.json").read_text())
     if build["tag"] != tag or build["sourceCommit"] != run("git", "rev-parse", tag + "^{commit}").strip():
         raise ValueError("rebuilt archive does not match the unchanged release tag")
-    linux = f"git-twig-{tag}-x86_64-unknown-linux-gnu.tar.gz"
+    linux = f"git-twig-{tag}-x86_64-unknown-linux-musl.tar.gz"
     if not (directory / linux).is_file():
         raise ValueError("missing rebuilt Linux archive")
     endpoint = f"repos/{repository}/releases/tags/{tag}"
     release = json.loads(run("gh", "api", endpoint))
     plan = rename_plan(release["assets"], [linux, "SHA256SUMS", "git-twig.rb"], run_id)
-    run("gh", "release", "download", tag, "--pattern", f"git-twig-{tag}-*-apple-darwin.tar.gz", "--dir", str(directory))
+    run("gh", "release", "download", tag, "--pattern", f"git-twig-{tag}-*-apple-darwin.tar.gz", "--pattern", f"git-twig-{tag}-aarch64-unknown-linux-musl.tar.gz", "--dir", str(directory))
     archives = [directory / f"git-twig-{tag}-{target}.tar.gz" for target in [
-        "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin", "x86_64-apple-darwin",
+        "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl",
     ]]
+    for path in archives:
+        if not path.is_file():
+            raise ValueError(f"missing release archive needed for checksums: {path.name}")
     checksums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path}\n" for path in archives)
     (directory / "SHA256SUMS").write_text(checksums)
     formula = run("python3", "scripts/release-formula.py", tag[1:], str(directory))

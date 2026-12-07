@@ -9,8 +9,8 @@ SCRIPT = pathlib.Path(__file__).with_name("release-formula.py")
 TARGETS = [
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
-    "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
 ]
 
 
@@ -31,8 +31,8 @@ class HomebrewFormula(unittest.TestCase):
             self.assertIn(f"releases/download/v1.2.3/git-twig-v1.2.3-{target}.tar.gz", text)
             self.assertIn(hashlib.sha256(target.encode()).hexdigest(), text)
         linux = text[text.index("on_linux do"):]
-        self.assertLess(linux.index("on_intel do"), linux.index("x86_64-unknown-linux-gnu"))
-        self.assertLess(linux.index("on_arm do"), linux.index("aarch64-unknown-linux-gnu"))
+        self.assertLess(linux.index("on_intel do"), linux.index("x86_64-unknown-linux-musl"))
+        self.assertLess(linux.index("on_arm do"), linux.index("aarch64-unknown-linux-musl"))
 
     def test_caveats_explain_how_to_onboard_an_agent(self):
         with tempfile.TemporaryDirectory() as directory:
