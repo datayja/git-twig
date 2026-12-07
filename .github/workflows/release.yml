@@ -36,6 +36,9 @@ jobs:
           python scripts/check-release-version.py "${GITHUB_REF_NAME#v}"
           cargo test --workspace --locked
           cargo build --release --locked -p git-twig --target ${{ matrix.target }}
+      - name: Require a static Linux release binary
+        if: runner.os == 'Linux'
+        run: file target/${{ matrix.target }}/release/git-twig | tee /dev/stderr | grep -q 'static'
       - name: Package Unix binary
         if: runner.os != 'Windows'
         run: |

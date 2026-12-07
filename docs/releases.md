@@ -20,9 +20,11 @@ Before publishing:
 6. Review GitHub Actions permissions and the generated formula.
 
 With owner approval, push a vVERSION tag matching Cargo.toml. The release workflow
-builds macOS arm64/x86_64 and Linux x86_64/arm64 archives (including `git-twig.1`), a
-Windows x86_64 zip (`git-twig.exe` with a static C runtime, no man page; the
-build fails if it imports `VCRUNTIME140.dll`), SHA256SUMS, a stable Homebrew
+builds macOS arm64/x86_64 archives and static Linux archives for
+`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` on native runners
+(all including `git-twig.1`), a Windows x86_64 zip (`x86_64-pc-windows-msvc`,
+`git-twig.exe` with a static C runtime, no man page; the build fails if it
+imports `VCRUNTIME140.dll`), SHA256SUMS, a stable Homebrew
 formula for macOS and Linux, and a Scoop manifest for Windows. It generates notes/formula from the immutable tag, creates a GitHub release with
 that tag, and commits Formula/git-twig.rb and bucket/git-twig.json on current main.
 A last job, behind the same release environment, assembles the `git-twig` npm
@@ -39,11 +41,12 @@ not signed/notarized yet. Linux prebuilt archives are static musl binaries, so
 they run on any distribution with a compatible kernel regardless of its glibc
 version; source installs remain available for other libc environments.
 
-To republish a portable Linux archive without changing its source tag, dispatch
-`rebuild-linux.yml`. It verifies the static binary on Alpine and Debian, requires
-the release environment approval, and preserves superseded assets under unique
-names rather than deleting them. The replacement checksum list and Homebrew
-formula are published together.
+To republish portable Linux archives without changing their source tag, dispatch
+`rebuild-linux.yml`. It rebuilds both Linux architectures on their native
+runners, verifies each static binary on Alpine and Debian, requires the release
+environment approval, and preserves superseded assets under unique names rather
+than deleting them. The replacement checksum list and Homebrew formula are
+published together.
 
 Homebrew needs the explicit remote because the repository is not named
 homebrew-git-twig:

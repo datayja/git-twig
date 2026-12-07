@@ -113,10 +113,11 @@ git rev-parse "$TAG^{commit}"
 Never move/recreate a published tag. Avoid unrelated main changes until the crate
 is published from this commit.
 
-The tag workflow builds macOS arm64/x86_64 and Linux x86_64/arm64. Linux archives
-are static musl binaries: verify each one is statically linked, because host
-glibc no longer constrains the download. Notes and formula must be generated from
-the immutable tag, not whichever main commit exists when publication runs.
+The tag workflow builds macOS arm64/x86_64 and static Linux
+`x86_64-unknown-linux-musl`/`aarch64-unknown-linux-musl` archives on native
+x86_64 and arm64 runners. Verify each Linux archive is statically linked, because
+host glibc no longer constrains the download. Notes and formula must be generated
+from the immutable tag, not whichever main commit exists when publication runs.
 
 Find the run for this exact tag commit, not an older successful release run.
 Wait for all build jobs to succeed. Download its workflow artifacts while the
@@ -247,8 +248,9 @@ If anything fails, preserve the first failure and diagnose it. Never silently
 retry failed benchmark points, replace old measurements, remove user worktrees,
 delete previous assets or rewrite release history. If a release already exists
 and only formula/site work failed, finish those steps without blindly rerunning
-release creation. For a Linux archive repair, use the reviewed rebuild-linux
-workflow and preserve superseded assets; never mutate the tag.
+release creation. For a Linux archive repair, rebuild both architectures with
+the reviewed rebuild-linux workflow and preserve superseded assets; never mutate
+the tag.
 
 Maintainer-only follow-ups, including this skill, can land after the tag without
 moving it. Keep them on main and out of the user README. Install/update the

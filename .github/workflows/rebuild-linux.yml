@@ -10,7 +10,16 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      # Each target builds on a runner of its own architecture, so musl needs
+      # neither musl headers nor a cross toolchain.
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,20 +29,21 @@ jobs:
           python-version: '3.15'
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-musl
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build tagged source as a static x86_64 musl binary
+      - name: Build tagged source as a static ${{ matrix.target }} binary
         env:
           TARGET_TAG: ${{ inputs.tag }}
+          TARGET: ${{ matrix.target }}
         run: |
           python3 scripts/check-release-version.py "${TARGET_TAG#v}"
           cargo test --workspace --locked
-          cargo build --release --locked -p git-twig --target x86_64-unknown-linux-musl
-          file target/x86_64-unknown-linux-musl/release/git-twig | tee /dev/stderr | grep -q 'static'
+          cargo build --release --locked -p git-twig --target "$TARGET"
+          file "target/$TARGET/release/git-twig" | tee /dev/stderr | grep -q 'static'
           mkdir package dist
-          cp target/x86_64-unknown-linux-musl/release/git-twig LICENSE README.md CHANGELOG.md crates/git-twig/man/git-twig.1 package/
-          tar -czf "dist/git-twig-${TARGET_TAG}-x86_64-unknown-linux-musl.tar.gz" -C package .
-          python3 -c 'import json,os,subprocess,pathlib; pathlib.Path("dist/build-info.json").write_text(json.dumps({"tag":os.environ["TARGET_TAG"],"sourceCommit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"baseline":"static musl (x86_64-unknown-linux-musl)"},indent=2)+"\n")'
+          cp "target/$TARGET/release/git-twig" LICENSE README.md CHANGELOG.md crates/git-twig/man/git-twig.1 package/
+          tar -czf "dist/git-twig-${TARGET_TAG}-${TARGET}.tar.gz" -C package .
+          python3 -c 'import json,os,pathlib,subprocess; target=os.environ["TARGET"]; pathlib.Path(f"dist/build-info-{target}.json").write_text(json.dumps({"tag":os.environ["TARGET_TAG"],"target":target,"sourceCommit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"baseline":f"static musl ({target})"},indent=2)+"\n")'
       - name: Require clean CLI output on minimal images
         run: |
           for image in alpine:3.20 debian:bookworm-slim; do
@@ -46,7 +56,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v7
         with:
-          name: rebuilt-linux
+          name: rebuilt-linux-${{ matrix.target }}
           path: dist/*
   publish:
     needs: build
@@ -61,12 +71,13 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
-          name: rebuilt-linux
+          pattern: rebuilt-linux-*
           path: dist
+          merge-multiple: true
       - uses: actions/setup-python@v7
         with:
           python-version: '3.15'
-      - name: Preserve superseded assets and publish the verified rebuild
+      - name: Preserve superseded assets and publish the verified rebuilds
         env:
           TARGET_TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}

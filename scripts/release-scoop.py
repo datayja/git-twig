@@ -6,11 +6,13 @@ import pathlib
 import re
 import sys
 
+from release_targets import WINDOWS_TARGET
+
 
 def manifest(version: str, directory: pathlib.Path) -> str:
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise SystemExit("expected a stable semantic version")
-    name = f"git-twig-v{version}-x86_64-pc-windows-msvc.zip"
+    name = f"git-twig-v{version}-{WINDOWS_TARGET}.zip"
     checksum = hashlib.sha256((directory / name).read_bytes()).hexdigest()
     return json.dumps(
         {

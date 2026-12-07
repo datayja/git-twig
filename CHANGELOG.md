@@ -29,8 +29,9 @@ describe changes from this baseline after they are implemented and verified.
 - Linux release archives, the Homebrew formula and the npm package's Linux
   binaries now come from static musl builds (`x86_64-unknown-linux-musl` and
   `aarch64-unknown-linux-musl`), so they run on any distribution instead of only
-  hosts with a compatible glibc. The release and rebuild workflows, formula and
-  package generators, and release docs use the new targets.
+  hosts with a compatible glibc. Release builds assert each Linux archive is
+  statically linked, the rebuild workflow repairs either architecture, and one
+  target list drives the formula, Scoop, npm and rebuild scripts.
 - Website: the twig mark sprouts when the page opens. The stem grows, the
   leaves unfurl from the bottom up, and the face opens its eyes. Afterwards it
   blinks and sways now and then, only while it is on screen, and drawing

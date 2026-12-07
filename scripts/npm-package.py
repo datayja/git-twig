@@ -13,16 +13,10 @@ import shutil
 import tarfile
 import zipfile
 
+from release_targets import NPM_PLATFORMS as PLATFORMS
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "npm" / "git-twig"
-# npm's process.platform-process.arch, and the release target built for it.
-PLATFORMS = {
-    "darwin-arm64": "aarch64-apple-darwin",
-    "darwin-x64": "x86_64-apple-darwin",
-    "linux-arm64": "aarch64-unknown-linux-musl",
-    "linux-x64": "x86_64-unknown-linux-musl",
-    "win32-x64": "x86_64-pc-windows-msvc",
-}
 
 
 def executable(platform: str) -> str:

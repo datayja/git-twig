@@ -5,17 +5,13 @@ import pathlib
 import re
 import sys
 
+from release_targets import TARBALL_TARGETS
+
 version, directory = sys.argv[1], pathlib.Path(sys.argv[2])
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
     raise SystemExit("expected a stable semantic version")
-targets = [
-    "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
-    "x86_64-unknown-linux-musl",
-    "aarch64-unknown-linux-musl",
-]
 stanzas = {}
-for target in targets:
+for target in TARBALL_TARGETS:
     name = f"git-twig-v{version}-{target}.tar.gz"
     checksum = hashlib.sha256((directory / name).read_bytes()).hexdigest()
     stanzas[target] = f'url "https://github.com/leostera/git-twig/releases/download/v{version}/{name}"\n      sha256 "{checksum}"'

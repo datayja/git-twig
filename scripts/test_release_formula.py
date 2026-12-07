@@ -5,13 +5,9 @@ import sys
 import tempfile
 import unittest
 
+from release_targets import TARBALL_TARGETS as TARGETS
+
 SCRIPT = pathlib.Path(__file__).with_name("release-formula.py")
-TARGETS = [
-    "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
-    "x86_64-unknown-linux-musl",
-    "aarch64-unknown-linux-musl",
-]
 
 
 def formula(directory: pathlib.Path) -> str:
