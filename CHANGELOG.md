@@ -6,6 +6,21 @@ describe changes from this baseline after they are implemented and verified.
 
 ## Unreleased
 
+## [0.8.0] — 2026-12-08
+
+The `git-twig` npm package now publishes directly from the GitHub Actions
+release pipeline through npm trusted publishing, with Sigstore provenance. The
+`git-twig` CLI itself is unchanged from 0.7.0.
+
+### Changed
+
+- The release workflow's `npm` job no longer passes `registry-url` to
+  `actions/setup-node`, which left a literal `_authToken=${NODE_AUTH_TOKEN}` in
+  `.npmrc` and turned npm OIDC token exchange failures into `404 Not Found`. It
+  also passes `--loglevel=verbose` to `npm publish` so OIDC errors print
+  directly, and adds a `workflow_dispatch` `verify-npm-oidc` job to check npm
+  trusted publishing before tagging without publishing.
+
 ## [0.7.0] — 2026-12-08
 
 Interrupts, failing hooks and concurrent writers no longer leave staging or a
@@ -446,6 +461,7 @@ not included.
 - JSON listing, commit/integration queues and re-sharing existing worktrees are
   not available in this release. macOS binaries are not signed or notarized.
 
+[0.8.0]: https://github.com/leostera/git-twig/releases/tag/v0.8.0
 [0.7.0]: https://github.com/leostera/git-twig/releases/tag/v0.7.0
 [0.6.0]: https://github.com/leostera/git-twig/releases/tag/v0.6.0
 [0.5.0]: https://github.com/leostera/git-twig/releases/tag/v0.5.0
