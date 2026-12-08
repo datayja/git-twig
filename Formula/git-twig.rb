@@ -1,7 +1,7 @@
 class GitTwig < Formula
   desc "Lightweight Git worktrees using native copy-on-write files"
   homepage "https://github.com/leostera/git-twig"
-  version "0.6.0"
+  version "0.7.0"
   license "MIT"
   head "https://github.com/leostera/git-twig.git", branch: "main"
 
@@ -10,23 +10,23 @@ class GitTwig < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/leostera/git-twig/releases/download/v0.6.0/git-twig-v0.6.0-aarch64-apple-darwin.tar.gz"
-      sha256 "3bc6ea5e9d5c2b3ec1f414e043c54f64bada292dfd1a1ada271375496803637e"
+      url "https://github.com/leostera/git-twig/releases/download/v0.7.0/git-twig-v0.7.0-aarch64-apple-darwin.tar.gz"
+      sha256 "357291e8edda4cfaac5ef408e244878ee1212f18fdac6ee931268ef2c43778b9"
     end
     on_intel do
-      url "https://github.com/leostera/git-twig/releases/download/v0.6.0/git-twig-v0.6.0-x86_64-apple-darwin.tar.gz"
-      sha256 "ae53b6610b6f712354ddd39b03a292cf7a966e22975453451bb5e03a34fd4743"
+      url "https://github.com/leostera/git-twig/releases/download/v0.7.0/git-twig-v0.7.0-x86_64-apple-darwin.tar.gz"
+      sha256 "748ba250764b9ea864938c92e7d54646468c5e069438fa997a077f961a257f5c"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/leostera/git-twig/releases/download/v0.6.0/git-twig-v0.6.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "c9fb6aaac9b3e8b33afcd185f0cdf1c0803ab724f716c82c4f7a1925029b8965"
+      url "https://github.com/leostera/git-twig/releases/download/v0.7.0/git-twig-v0.7.0-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "19aad799a8cf685d7afb34e41a2286a20aed467975da4c354a9cc7270b81eb58"
     end
     on_arm do
-      url "https://github.com/leostera/git-twig/releases/download/v0.6.0/git-twig-v0.6.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "dd4a6f83755d6cdd1027c21a2dc1e70ac643e114af751523c63252d57dfa9cec"
+      url "https://github.com/leostera/git-twig/releases/download/v0.7.0/git-twig-v0.7.0-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "df867ae52f9ace436b472d01b8731557e306a3333dba837d31348cb285806711"
     end
   end
 
