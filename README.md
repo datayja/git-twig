@@ -87,7 +87,7 @@ with Twig, and to ask before cleaning up.
 | Pulumi docs | 5.99s → 3.71s | 4.94s → 2.80s | 5.93s → 3.40s | 13.58s → 24.01s |
 | Linux kernel | 13.32s → 42.34s | 10.92s → 15.60s | 12.52s → 12.77s | not measured |
 
-`git worktree` → `git twig`. Space is the disk the new worktrees add; time is creation plus the first `git status`, when a worktree is ready to use. Workers starter and git-twig rows are 10 worktrees created in a row, the others one. Medians of three paired rounds on fresh filesystem images. † Includes failed Git attempts. [Setup, every metric and raw results](bench/results/readme-details.md).
+`git worktree` → `git twig`, measured with git-twig 0.6.0. Space is the disk the new worktrees add; time is creation plus the first `git status`, when a worktree is ready to use. Workers starter and git-twig rows are 10 worktrees created in a row, the others one. Medians of three paired rounds on fresh filesystem images. † Includes failed Git attempts. [Setup, every metric and raw results](bench/results/readme-details.md).
 
 <!-- twig-bench:end -->
 

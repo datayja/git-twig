@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { loadBenchmarks, loadPlatforms } from "../scripts/benchmarks";
+import { loadBenchmarks, loadPlatforms, measuredVersion } from "../scripts/benchmarks";
+
+test("names the Twig release the results measured", () => {
+  expect(measuredVersion()).toBe("0.6.0");
+});
 
 const repositories = [
   "Linux kernel", "Pulumi docs", "OpenClaw", "Axo", "git-twig", "Workers starter",

@@ -97,6 +97,8 @@ test("onboards an agent and shows source-backed space savings", async ({
     page.getByRole("heading", { name: "Linux kernel", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".disk-chart")).toHaveCount(1);
+  // Results name the release they measured, never passing for a later one.
+  await expect(page.locator(".disk-chart figcaption")).toContainText("git-twig 0.6.0");
   await expect(page.locator(".repo-group")).toHaveCount(6);
   expect(
     await page.evaluate(

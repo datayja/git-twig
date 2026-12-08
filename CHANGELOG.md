@@ -6,8 +6,21 @@ describe changes from this baseline after they are implemented and verified.
 
 ## Unreleased
 
+## [0.7.0] — 2026-12-08
+
+Interrupts, failing hooks and concurrent writers no longer leave staging or a
+half-installed worktree behind unannounced, and `git twig new` matches
+`git worktree add` across over 100 compared creation forms. Linux release
+binaries are static and run on any distribution, `adopt` works in submodules,
+and on macOS a worktree beside untracked trees takes seconds, not minutes.
+
 ### Added
 
+- `git twig adopt` works in a Git submodule. Its linked worktrees move into
+  the layout, and on macOS can be compacted, while the submodule's own checkout
+  stays where its superproject keeps it; asking to move that checkout is
+  refused. Worktrees that contain submodules are still refused. Issue #15
+  (paralin).
 - A drop-in parity suite runs over 100 creation forms through both
   `git worktree add` and `git twig new` on identical clones and compares
   everything a caller can observe: exit status and Git's messages, refs,
@@ -23,12 +36,6 @@ describe changes from this baseline after they are implemented and verified.
   the models, and [semguard](https://semguard.leostera.dev) checks the code
   against its packs and two project rules: no `create_dir_all` and no
   replacing rename in Twig's own code, unless the line says why.
-
-- `git twig adopt` works in a Git submodule. Its linked worktrees move into
-  the layout, and on macOS can be compacted, while the submodule's own checkout
-  stays where its superproject keeps it; asking to move that checkout is
-  refused. Worktrees that contain submodules are still refused. Issue #15
-  (paralin).
 
 ### Changed
 
@@ -135,7 +142,7 @@ describe changes from this baseline after they are implemented and verified.
   and no CI step selected them. Third-party GitHub Actions are pinned to
   commits.
 
-## [0.6.0] — 2026-11-23
+## [0.6.0] — 2026-11-24
 
 Windows support: native sharing on ReFS and Dev Drive, `adopt`, Scoop and
 npm installs. New worktrees are ready sooner, because their first `git status`
@@ -221,6 +228,14 @@ layout, with offline compaction on macOS.
   Git writes those paths and the remaining files are still shared.
 - Clone normalization skips `chmod` for files that already have checkout
   permissions.
+- The bundled skill (`git twig skill`) covers Windows adoption and dedupe,
+  shared converted files, identity-only includes, LFS and partial clones,
+  which options use stock Git, what happens when the revision moves, the trace
+  lines that prove native sharing, and how a client creation hook reports its
+  path. Help, the manual and the skill name ReFS and Dev Drives.
+- Website: it opens on the visitor's OS, with a Windows switch; the chart reads
+  the README's 0.6.0 results and the headline shows its largest saving; and
+  `/llms.txt` onboards Windows.
 
 ### Fixed
 
@@ -427,6 +442,7 @@ not included.
 - JSON listing, commit/integration queues and re-sharing existing worktrees are
   not available in this release. macOS binaries are not signed or notarized.
 
+[0.7.0]: https://github.com/leostera/git-twig/releases/tag/v0.7.0
 [0.6.0]: https://github.com/leostera/git-twig/releases/tag/v0.6.0
 [0.5.0]: https://github.com/leostera/git-twig/releases/tag/v0.5.0
 [0.4.0]: https://github.com/leostera/git-twig/releases/tag/v0.4.0

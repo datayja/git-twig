@@ -5,7 +5,7 @@ function disk(bytes: number): string {
     ? `${(bytes / 1024 ** 3).toFixed(1)} GiB`
     : `${(bytes / 1024 ** 2).toFixed(bytes < 10 * 1024 ** 2 ? 1 : 0)} MiB`;
 }
-export function DiskChart({ data }: { data: DiskComparison[] }) {
+export function DiskChart({ data, twigVersion }: { data: DiskComparison[]; twigVersion: string }) {
   const scale = Math.max(
     1,
     ...data.map((repo) => repo.twigBytes / repo.gitBytes),
@@ -14,7 +14,7 @@ export function DiskChart({ data }: { data: DiskComparison[] }) {
     <figure className="disk-chart">
       <figcaption>
         <h2>Disk use</h2>
-        <span>Git = 100%</span>
+        <span>Git = 100% · git-twig {twigVersion}</span>
       </figcaption>
       {data.map((repo) => {
         const saved = (1 - repo.twigBytes / repo.gitBytes) * 100;

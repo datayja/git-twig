@@ -21,6 +21,7 @@ type PlatformKey = (typeof platformKeys)[keyof typeof platformKeys];
 export const benchmarkFile = (file: string) => new URL(`../../../bench/results/${file}`, import.meta.url);
 const read = (file: string) => JSON.parse(readFileSync(benchmarkFile(file), "utf8"));
 const index = z.object({
+  twigVersion: z.string().regex(/^\d+\.\d+\.\d+$/),
   platforms: z.array(z.object({
     name: z.string(),
     entries: z.array(z.object({ repository: z.string(), allocation: z.string().startsWith("bench/results/") })),
@@ -106,3 +107,5 @@ export function loadPlatforms(): Record<PlatformKey, DiskComparison[]> {
   return result;
 }
 export function loadBenchmarks(): DiskComparison[] { return loadPlatforms().mac; }
+/** The Twig release every shown result measured, named beside the chart. */
+export function measuredVersion(): string { return index.parse(read(indexFile)).twigVersion; }

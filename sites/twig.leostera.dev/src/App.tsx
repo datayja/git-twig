@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import benchmarks from "virtual:twig-benchmarks";
+import benchmarks, { twigVersion } from "virtual:twig-benchmarks";
 import { DiskChart } from "./PreviewChart";
 import { copyText } from "./clipboard";
 import { detectPlatform, largestSaving, type Platform } from "./platform";
@@ -123,7 +123,7 @@ export default function App() {
               <option value="btrfs">Btrfs</option><option value="xfs">XFS</option>
             </select>}
           </div>
-          <DiskChart data={shown} />
+          <DiskChart data={shown} twigVersion={twigVersion} />
         </section>
       </main>
       <footer>
