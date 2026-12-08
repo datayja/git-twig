@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 "use strict";
-// Runs the platform's binary. On macOS and Linux it first replaces itself with
-// that binary, so only the first run starts Node; on Windows, npm's launcher
-// always runs this file through Node.
+// Runs the platform's binary through Node. This file is never replaced: pnpm
+// bakes `node <this file>` into its shim at install time, so replacing it with
+// a native binary would break every later run.
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const { binaryPath } = require("../lib/platform.js");
@@ -13,11 +13,6 @@ try {
 } catch (error) {
   console.error(`git-twig: ${error.message}`);
   process.exit(1);
-}
-try {
-  require("../lib/optimize.js").optimize();
-} catch {
-  // A read-only install keeps this launcher; it still works.
 }
 function run() {
   return spawnSync(binary, process.argv.slice(2), { stdio: "inherit" });

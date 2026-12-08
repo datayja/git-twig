@@ -188,7 +188,8 @@ jobs:
       - run: ./scripts/check-windows-binary.ps1 target/release/git-twig.exe
   npm-package:
     # Pack the npm package with this runner's binary, install it globally, and
-    # run it as `git twig`, with install scripts allowed and disabled.
+    # run it as `git twig`, with install scripts allowed and disabled. The
+    # package has none, so both modes must behave the same.
     strategy:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
@@ -222,11 +223,9 @@ jobs:
             npm install -g --prefix "$prefix" "$flag" "$work/git-twig-$version.tgz"
             bin="$prefix/bin"; [ "$RUNNER_OS" = Windows ] && bin="$prefix"
             PATH="$bin:$PATH" git twig --version | grep -Fx "git-twig $version"
-            # After its first run (or the install script) the command is the
-            # native binary on macOS and Linux, so Node never starts again.
-            if [ "$RUNNER_OS" != Windows ]; then
-              ! head -c 2 "$prefix/lib/node_modules/git-twig/bin/git-twig.js" | grep -q '#!'
-            fi
+            # The Node launcher is never replaced, so repeated runs work too
+            # (pnpm bakes `node <launcher>` into its shim at install time).
+            PATH="$bin:$PATH" git twig --version | grep -Fx "git-twig $version"
             repo="$work/repo-$mode"
             git init -q -b main "$repo/main"
             git -C "$repo/main" commit -q --allow-empty -m init

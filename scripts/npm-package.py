@@ -46,12 +46,13 @@ def manifest(version: str) -> dict:
         "repository": {"type": "git", "url": "git+https://github.com/leostera/git-twig.git"},
         "bugs": "https://github.com/leostera/git-twig/issues",
         "keywords": ["git", "worktree", "copy-on-write", "agents", "cli"],
+        # No postinstall: pnpm blocks dependency build scripts by default, and
+        # the launcher needs none.
         "bin": {"git-twig": "bin/git-twig.js"},
-        "scripts": {"postinstall": "node install.js"},
         "engines": {"node": ">=18"},
         "os": ["darwin", "linux", "win32"],
         "cpu": ["arm64", "x64"],
-        "files": ["bin", "lib", "binaries", "install.js", "README.md", "LICENSE"],
+        "files": ["bin", "lib", "binaries", "README.md", "LICENSE"],
     }
 
 

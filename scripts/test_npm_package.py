@@ -3,7 +3,9 @@ import io
 import shutil
 import subprocess
 import json
+import os
 import pathlib
+import platform
 import stat
 import tarfile
 import tempfile
@@ -46,9 +48,10 @@ class NpmPackage(unittest.TestCase):
             self.assertEqual(manifest["name"], "git-twig")
             self.assertEqual(manifest["version"], "1.2.3")
             self.assertEqual(manifest["bin"], {"git-twig": "bin/git-twig.js"})
+            self.assertNotIn("scripts", manifest)
             self.assertNotIn("dependencies", manifest)
             self.assertNotIn("optionalDependencies", manifest)
-            for file in ("bin/git-twig.js", "lib/platform.js", "lib/optimize.js", "install.js", "README.md", "LICENSE"):
+            for file in ("bin/git-twig.js", "lib/platform.js", "README.md", "LICENSE"):
                 self.assertTrue((package / file).is_file(), file)
 
     def test_platform_lists_agree_with_the_launcher(self):
@@ -56,15 +59,27 @@ class NpmPackage(unittest.TestCase):
         for platform in npm_package.PLATFORMS:
             self.assertIn(f'"{platform}"', source)
 
-    @unittest.skipUnless(shutil.which("node"), "needs Node")
-    def test_install_says_how_to_onboard_an_agent_even_when_optimizing_fails(self):
-        source = pathlib.Path(__file__).parents[1] / "npm" / "git-twig"
+    @unittest.skipUnless(shutil.which("node") and os.name != "nt", "needs Node on Unix")
+    def test_the_launcher_never_replaces_itself_so_repeated_node_runs_work(self):
+        system = platform.system().lower()
+        system = "win32" if system == "windows" else system
+        machine = platform.machine().lower()
+        arch = "x64" if machine in ("x86_64", "amd64") else "arm64" if machine in ("arm64", "aarch64") else machine
+        key = f"{system}-{arch}"
+        if key not in npm_package.PLATFORMS:
+            self.skipTest(f"no fake binary for {key}")
         with tempfile.TemporaryDirectory() as directory:
-            package = pathlib.Path(directory, "git-twig")
-            shutil.copytree(source, package)  # no binaries: optimizing fails
-            result = subprocess.run(["node", "install.js"], cwd=package, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("git twig skill", result.stdout + result.stderr)
+            binary = b'#!/bin/sh\nprintf "native %s\\n" "$*"\n'
+            package = npm_package.assemble("1.2.3", {key: binary}, pathlib.Path(directory))
+            launcher = package / "bin" / "git-twig.js"
+            original = launcher.read_bytes()
+            # pnpm bakes `node <launcher>` into its shim, so every run goes
+            # through Node. Replacing the launcher would break run two.
+            for _ in range(2):
+                result = subprocess.run(["node", str(launcher), "one", "two"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "native one two\n")
+            self.assertEqual(launcher.read_bytes(), original)
 
     def test_a_missing_release_archive_is_an_error(self):
         with tempfile.TemporaryDirectory() as directory:
