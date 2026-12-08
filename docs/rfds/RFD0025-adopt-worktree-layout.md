@@ -50,9 +50,15 @@ existing Twig registrar lock before any mutation. Git and third-party agents do
 not honor this lock; users must coordinate active sessions. This is trusted-local
 repository tooling, not an adversarial filesystem sandbox.
 
-Never move an unselected registered descendant implicitly. Refuse submodule
-checkouts for relocation until their independent Git metadata has a proven
-repair contract. Do not refresh indexes, reset files, change branches, run hooks,
+Never move an unselected registered descendant implicitly. Refuse worktrees
+that contain submodules until their independent Git metadata has a proven
+repair contract. A submodule's own linked worktrees are adopted: Git lists the
+submodule's Git directory under the superproject's `.git/modules/` as its main
+worktree, so the checkout is the one its `core.worktree` names (worktree-scoped
+when `extensions.worktreeConfig` is on). That checkout stays where the
+superproject keeps it and is refused as a target; the root it suggests is a
+sibling `<name>-worktrees` (amended; submodules were first refused outright;
+issue #15, paralin). Do not refresh indexes, reset files, change branches, run hooks,
 force unlock, copy secrets or replace existing destinations. Refuse cross-device
 relocation before writes; copying-and-deleting is not a safe fallback.
 

@@ -163,7 +163,8 @@ approval of the displayed plan, with an explicit or saved root.
 Adoption preserves current staged, dirty, untracked and ignored work rather than
 reconstructing HEAD. It refuses occupied destinations, directory-name collisions,
 locked/prunable registrations, active Git lockfiles, cross-device moves and
-submodule relocation. Git repairs registrations after relocation. Sessions,
+worktrees that contain submodules. In a submodule it adopts the linked worktrees
+and keeps the submodule's own checkout in place. Git repairs registrations after relocation. Sessions,
 editors, external absolute paths and client-owned records are not updated; explain
 what the owner must restart or reconfigure. Report the retained recovery journal
 on failure and never remove parked files automatically.

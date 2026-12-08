@@ -24,6 +24,12 @@ describe changes from this baseline after they are implemented and verified.
   against its packs and two project rules: no `create_dir_all` and no
   replacing rename in Twig's own code, unless the line says why.
 
+- `git twig adopt` works in a Git submodule. Its linked worktrees move into
+  the layout, and on macOS can be compacted, while the submodule's own checkout
+  stays where its superproject keeps it; asking to move that checkout is
+  refused. Worktrees that contain submodules are still refused. Issue #15
+  (paralin).
+
 ### Changed
 
 - Linux release archives, the Homebrew formula and the npm package's Linux
@@ -31,7 +37,8 @@ describe changes from this baseline after they are implemented and verified.
   `aarch64-unknown-linux-musl`), so they run on any distribution instead of only
   hosts with a compatible glibc. Release builds assert each Linux archive is
   statically linked, the rebuild workflow repairs either architecture, and one
-  target list drives the formula, Scoop, npm and rebuild scripts.
+  target list drives the formula, Scoop, npm and rebuild scripts. Issue #16
+  (nunnsy).
 - Website: the twig mark sprouts when the page opens. The stem grows, the
   leaves unfurl from the bottom up, and the face opens its eyes. Afterwards it
   blinks and sways now and then, only while it is on screen, and drawing
@@ -119,6 +126,10 @@ describe changes from this baseline after they are implemented and verified.
 - APFS compaction refuses to retire an original written after verification
   with the same size. It checked only the file's identity and size, so that
   write was deleted with the original; it now checks the modification time too.
+- Rebuilding a release's Linux archive wrote a `SHA256SUMS` without the Windows
+  zip, naming each archive by its path in the build directory, so
+  `sha256sum -c SHA256SUMS` failed on the downloads. It now lists every archive
+  by its file name. Issue #16 (nunnsy).
 - CI now runs Linux's test that the kernel rejects bytes changed after Twig
   compared them, and macOS's exFAT staging test. Both were ignored by default,
   and no CI step selected them. Third-party GitHub Actions are pinned to

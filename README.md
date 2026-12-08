@@ -112,7 +112,9 @@ It previews `/path/to/repo/{main,feat-x,...}` and asks before moving anything.
 Without the flag it asks for a root and remembers it, and afterwards
 `git twig new -b feat/x` puts new worktrees there. Moves keep branches and
 staged, dirty, untracked and ignored files, never overwrite anything and stay
-on one filesystem; submodule layouts are refused.
+on one filesystem. In a submodule, its linked worktrees move and its own checkout
+stays where the superproject keeps it; worktrees that contain submodules are
+refused.
 
 Close agents, editors, terminals and builds in those worktrees first: their
 stored paths are not updated, and on Windows a directory cannot move while a

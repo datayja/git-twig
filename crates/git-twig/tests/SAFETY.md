@@ -108,7 +108,10 @@ A `.twig` link or group-writable `.twig` folder is refused before anything moves
 and a journal kept by an earlier failure survives a later adoption. A signal while
 checkouts are parked completes or rolls back the layout, keeps no journal either
 way, and Twig says so and terminates by it. Compaction refuses to retire a private
-original overwritten with the same size after verification.
+original overwritten with the same size after verification. In a submodule,
+linked worktrees are adopted (and compacted on macOS) with their files and index
+intact, including with `extensions.worktreeConfig`; the submodule's own checkout
+stays in place and is refused as a target.
 
 `cases/adopt_linux.rs` compares current raw bytes, identities, modes, indexes and
 registration for inspection, preparation and in-place deduplication. It exercises

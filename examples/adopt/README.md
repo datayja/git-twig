@@ -17,7 +17,9 @@ Coordinate agents/editors, inspect every proposed move and confirm before applyi
 `--dry-run` changes nothing; noninteractive application requires `--yes` and an
 explicit or saved root. Staged, dirty, untracked and ignored files are moved intact;
 Git repairs registration links. Cross-device moves, locked/prunable registrations,
-active Git locks, submodules and occupied/colliding destinations are refused.
+active Git locks, worktrees containing submodules and occupied/colliding
+destinations are refused. In a submodule, its linked worktrees are adopted and its
+own checkout stays in place.
 Recovery journals remain in a private `.twig-adopt-*` directory beside the original
 clone. Do not delete journals or parked files after an interrupted/failed move.
 Session records and other external absolute paths are not updated automatically.
