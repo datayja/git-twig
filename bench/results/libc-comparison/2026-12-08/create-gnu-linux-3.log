@@ -1,0 +1,9 @@
+git-twig: private staging: /mnt/xfs/linux/.git/twigs/staging/stage-2127-0 (retained if creation fails)
+git-twig: destination metadata: inherited through /mnt/xfs/.twig/stage-2127-1
+git-twig: donor: "/mnt/xfs/linux", 97371 matching target paths
+git-twig: raw verification: 4 Git hash workers, 1676005664 bytes
+git-twig: checkout: 97265 verified file clones, 0 Git-written paths
+git-twig: native preparation: snapshot 3.420s; raw verification/repair 4.216s; total 8.667s
+git-twig: Linux reflink CoW: verified tracked files
+Preparing worktree (detached HEAD 23c62304d)
+git-twig: shared repository: /mnt/xfs/linux

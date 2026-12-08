@@ -1,0 +1,9 @@
+git-twig: private staging: /mnt/xfs/openclaw/.git/twigs/staging/stage-4284-0 (retained if creation fails)
+git-twig: destination metadata: inherited through /mnt/xfs/.twig/stage-4284-1
+git-twig: donor: "/mnt/xfs/openclaw", 65500 matching target paths
+git-twig: raw verification: 4 Git hash workers, 776199748 bytes
+git-twig: checkout: 65498 verified file clones, 0 Git-written paths
+git-twig: native preparation: snapshot 2.263s; raw verification/repair 8.931s; total 11.961s
+git-twig: Linux reflink CoW: verified tracked files
+Preparing worktree (detached HEAD 410c0dda4)
+git-twig: shared repository: /mnt/xfs/openclaw

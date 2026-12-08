@@ -44,8 +44,12 @@ and on macOS a worktree beside untracked trees takes seconds, not minutes.
   `aarch64-unknown-linux-musl`), so they run on any distribution instead of only
   hosts with a compatible glibc. Release builds assert each Linux archive is
   statically linked, the rebuild workflow repairs either architecture, and one
-  target list drives the formula, Scoop, npm and rebuild scripts. Issue #16
-  (nunnsy).
+  target list drives the formula, Scoop, npm and rebuild scripts. The static
+  binary creates worktrees 3–6% slower than glibc's: on Linux XFS, built from
+  one commit and run in five paired rounds, the Linux kernel took 9.68 s
+  instead of 9.15 s, OpenClaw 13.11 s instead of 12.59 s and Pulumi docs
+  2.91 s instead of 2.83 s. What Twig shares is the same. Raw runs are in
+  `bench/results/libc-comparison/2026-12-08`. Issue #16 (nunnsy).
 - Website: the twig mark sprouts when the page opens. The stem grows, the
   leaves unfurl from the bottom up, and the face opens its eyes. Afterwards it
   blinks and sways now and then, only while it is on screen, and drawing
