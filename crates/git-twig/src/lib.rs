@@ -518,7 +518,8 @@ fn post_checkout(cwd: &Path, prepared: &Prepared) -> Result<i32> {
 }
 
 /// Waits for `command` until a deferred signal arrives, then stops waiting
-/// and leaves it running, as Git leaves a hook when a signal ends Git.
+/// and leaves it running, as Git leaves a hook when a signal ends Git. Polls
+/// from 1 ms, doubling to 10 ms: a hook's end is seen at most 10 ms late.
 fn wait_unless_interrupted(mut command: Command) -> Result<i32> {
     let mut child = command.spawn()?;
     let mut pause = std::time::Duration::from_millis(1);
@@ -528,7 +529,7 @@ fn wait_unless_interrupted(mut command: Command) -> Result<i32> {
         }
         ensure!(signals::received().is_none(), "interrupted");
         std::thread::sleep(pause);
-        pause = (pause * 2).min(std::time::Duration::from_millis(50));
+        pause = (pause * 2).min(std::time::Duration::from_millis(10));
     }
 }
 

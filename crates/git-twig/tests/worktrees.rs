@@ -1288,6 +1288,11 @@ fn console_interrupts_leave_no_staging_behind() -> Result<()> {
     if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) } == 0 {
         let error = std::io::Error::last_os_error();
         child.wait()?;
+        // CI must prove the interrupt, not pass without sending one.
+        ensure!(
+            std::env::var_os("GITHUB_ACTIONS").is_none(),
+            "no console to send Ctrl+Break through in CI: {error}"
+        );
         eprintln!("no console to send Ctrl+Break through ({error}); not verified");
         return Ok(());
     }
@@ -1296,7 +1301,9 @@ fn console_interrupts_leave_no_staging_behind() -> Result<()> {
     if fs::symlink_metadata(f.destination()).is_ok() {
         // The event landed after registration: the worktree is complete.
         assert!(
-            output.status.success() || stderr.contains("interrupted after creating"),
+            output.status.success()
+                || stderr.contains("interrupted after creating")
+                || stderr.contains("interrupted while post-checkout ran"),
             "{stderr}"
         );
         clean(&f.destination())?;
