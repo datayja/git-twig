@@ -2,10 +2,12 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
+    if: github.event_name == 'push'
     strategy:
       matrix:
         include:
@@ -106,10 +108,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # Do not set registry-url here: actions/setup-node writes
+      # //registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN} into .npmrc, and
+      # with no secret set npm keeps that literal string as a token, masking
+      # OIDC exchange failures as E404 instead of ENEEDAUTH.
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
-          registry-url: 'https://registry.npmjs.org'
       # npm trusted publishing: npm exchanges this job's OIDC token (id-token:
       # write) for a short-lived publish token, so no npm secret exists. It is
       # configured for release.yml in the release environment and needs npm
@@ -124,5 +129,54 @@ jobs:
           if npm view "git-twig@$version" version >/dev/null 2>&1; then
             echo "git-twig@$version is already on npm"
           else
-            npm publish --provenance --access public "$package"
+            npm publish --provenance --access public --loglevel=verbose "$package"
           fi
+  verify-npm-oidc:
+    # Manual dry check of npm trusted publishing from release.yml in the
+    # release environment, without tagging or publishing anything.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Verify npm OIDC token exchange without publishing
+        run: |
+          node - <<'EOF'
+          const reqUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+          const reqToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+          if (!reqUrl || !reqToken) {
+            console.error("missing GitHub OIDC request environment");
+            process.exit(1);
+          }
+          const oidcUrl = new URL(reqUrl);
+          oidcUrl.searchParams.set("audience", "npm:registry.npmjs.org");
+          const oidcRes = await fetch(oidcUrl, {
+            headers: { Accept: "application/json", Authorization: `Bearer ${reqToken}` },
+          });
+          if (!oidcRes.ok) {
+            console.error(`GitHub OIDC token request failed: HTTP ${oidcRes.status}`);
+            process.exit(1);
+          }
+          const { value: idToken } = await oidcRes.json();
+          const claims = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString("utf8"));
+          console.log("OIDC claims:", JSON.stringify({
+            repository: claims.repository,
+            job_workflow_ref: claims.job_workflow_ref,
+            environment: claims.environment,
+          }));
+          const exchange = await fetch("https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/git-twig", {
+            method: "POST",
+            headers: { Accept: "application/json", Authorization: `Bearer ${idToken}` },
+          });
+          const body = await exchange.json().catch(() => ({}));
+          if (!exchange.ok || !body.token) {
+            console.error(`npm OIDC exchange failed: HTTP ${exchange.status}`, body.message || body.error || "");
+            process.exit(1);
+          }
+          console.log("npm OIDC token exchange succeeded for git-twig (token redacted).");
+          EOF

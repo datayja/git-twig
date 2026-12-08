@@ -80,6 +80,17 @@ class NpmPackage(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 npm_package.assemble("1.2.3", {}, out)
 
+    def test_release_workflow_uses_trusted_publishing_without_auth_token_placeholder(self):
+        workflow = (npm_package.ROOT / ".github" / "workflows" / "release.yml").read_text()
+        npm_job = workflow.split("\n  npm:\n", 1)[1].split("\n  verify-npm-oidc:\n", 1)[0]
+        self.assertIn("id-token: write", npm_job)
+        self.assertIn("environment: release", npm_job)
+        # actions/setup-node with registry-url writes _authToken=${NODE_AUTH_TOKEN},
+        # which npm keeps literally when unset, masking OIDC failures as E404.
+        self.assertNotIn("registry-url:", npm_job)
+        self.assertIn("--loglevel=verbose", npm_job)
+        self.assertIn("npm publish --provenance --access public", npm_job)
+
 
 if __name__ == "__main__":
     unittest.main()

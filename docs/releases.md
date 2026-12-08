@@ -1,7 +1,8 @@
 # Releases
 
-Version 0.5.0 is published on [crates.io](https://crates.io/crates/git-twig) and
-[GitHub](https://github.com/leostera/git-twig/releases/tag/v0.5.0).
+Releases are published on [crates.io](https://crates.io/crates/git-twig),
+[GitHub](https://github.com/leostera/git-twig/releases) and
+[npm](https://www.npmjs.com/package/git-twig).
 Crates.io publication is manual and requires owner approval.
 The [maintainer release skill](../.agents/skills/git-twig-release/SKILL.md) covers the complete
 prepare, publish, verify and deploy sequence, including recovery boundaries.
@@ -31,8 +32,12 @@ A last job, behind the same release environment, assembles the `git-twig` npm
 package from the released archives (`scripts/npm-package.py`) and publishes it
 with provenance through npm trusted publishing: npm trusts `release.yml` in the
 `release` environment of leostera/git-twig, and the job's OIDC token replaces any
-npm secret (none exists). 0.6.0, the first version, was published by hand and has
-no provenance; later versions publish only from this job. A rerun skips a version
+npm secret (none exists). Do not pass `registry-url` to `actions/setup-node` in
+this job: its generated `.npmrc` leaves `${NODE_AUTH_TOKEN}` literally when unset
+and masks OIDC errors as `E404`. To test npm trusted publishing before tagging,
+dispatch `release.yml` manually (`verify-npm-oidc`), which checks the OIDC token
+exchange without publishing. 0.6.0 and 0.7.0 were published to npm by hand and
+have no provenance; later versions publish from this job. A rerun skips a version
 npm already has. SHA256SUMS uses archive
 basenames so a download can be checked with `sha256sum -c SHA256SUMS`. Native CoW supports macOS/APFS, Linux on Btrfs or
 reflink-enabled XFS, and Windows ReFS including Dev Drive; unsupported filesystems
