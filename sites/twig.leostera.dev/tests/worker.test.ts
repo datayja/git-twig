@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { plugin } from "bun";
 import { readFile } from "node:fs/promises";
-import { z } from "zod";
 plugin({
   name: "raw markdown",
   setup(build) {
@@ -41,10 +40,10 @@ test("onboarding is plain text with real install and usage instructions", async 
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toContain("text/plain");
   const text = await response.text();
-  const manifest = z.object({
-    workspace: z.object({ package: z.object({ version: z.string() }) }),
-  }).parse(Bun.TOML.parse(await readFile(new URL("../../../Cargo.toml", import.meta.url), "utf8")));
-  expect(text).toContain(`Version ${manifest.workspace.package.version} is published`);
+  expect(text).toContain("These instructions target the latest release");
+  expect(text).toContain("The latest release is published");
+  // Keep /llms.txt onboarding version-agnostic so releases do not need edits.
+  expect(text.split("## Use")[0]).not.toMatch(/\bv?\d+\.\d+\.\d+\b/);
   expect(text).toContain("brew install leostera/git-twig/git-twig");
   expect(text).toContain("cargo install git-twig --locked");
   expect(text).toContain("scoop bucket add git-twig https://github.com/leostera/git-twig");

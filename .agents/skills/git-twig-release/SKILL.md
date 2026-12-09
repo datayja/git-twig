@@ -43,8 +43,9 @@ Only `git-twig` is publishable; `twig-bench` stays unpublished.
 
 Move verified changes from Unreleased into a dated `[X.Y.Z]` changelog entry and
 add its release link. Leave an empty Unreleased heading for subsequent changes.
-Update README usage, manual, bundled user skill, adoption guide, release docs and
-website onboarding/version requirements together.
+Update README usage, manual, bundled user skill, adoption guide and release docs
+together. `/llms.txt` targets the latest release and does not hardcode a version,
+so it only needs updating when install instructions or the bundled skill change.
 
 Keep the root README user-facing: benefits, installation, examples, benchmarks
 and license. Operational checklists belong in this skill or release docs.
@@ -229,7 +230,7 @@ CLOUDFLARE_ACCOUNT_ID="$VERIFIED_ACCOUNT_ID" \
 
 Record the deployed Worker version. Verify HTTP and HTTPS roots return HTML
 without unwanted redirects, and /llms.txt returns plain-text onboarding for the
-published version. Run browser tests against the **live URL**, with no local
+latest release. Run browser tests against the **live URL**, with no local
 webServer accidentally satisfying them. Check desktop/mobile layout, clipboard
 onboarding, filesystem/metric controls and stock-Git/latest-Twig-only rows.
 
