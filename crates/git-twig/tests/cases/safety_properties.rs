@@ -699,6 +699,12 @@ fn concurrent_creates_have_one_owner_per_destination() -> Result<()> {
     use std::sync::{Arc, Barrier};
     for shared_destination in [false, true] {
         let f = Fixture::new()?;
+        // Same-destination exclusivity is a native registrar guarantee. Stock
+        // Git can reuse a concurrent creator's empty directory; delegated
+        // creations retain Git's semantics.
+        if shared_destination && !cow_available(&f)? {
+            continue;
+        }
         let donor = inventory(&f.source)?;
         let barrier = Arc::new(Barrier::new(4));
         let results = std::thread::scope(|scope| {

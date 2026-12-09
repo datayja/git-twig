@@ -197,9 +197,17 @@ fn adopts_nested_worktrees_and_main_into_its_own_old_root_without_losing_state()
         // --yes alone only moves on macOS, so no compaction is previewed.
         assert!(!stdout.contains("compaction"), "{stdout}");
     }
-    // Each checkout is listed once, in the plan. Only the nested checkout's
-    // path names `.claude`; Windows prints it with its own separators.
-    assert_eq!(stdout.matches(".claude").count(), 1, "{stdout}");
+    // Each checkout is listed once, in the plan. Strip the fixture's own root
+    // before checking `.claude`: the checkout running the tests may itself
+    // live under `.claude/worktrees/...`, and Windows prints its own separators.
+    let root_text = stdout
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("Worktrees directory: \""))
+        .and_then(|line| line.strip_suffix('"'))
+        .ok_or_else(|| anyhow::anyhow!("missing worktrees directory header: {stdout}"))?;
+    let relative_stdout = stdout.replace(root_text, "<root>");
+    assert_eq!(relative_stdout.matches(".claude").count(), 1, "{stdout}");
     // A completed adoption leaves nothing beside the checkouts.
     assert_eq!(twig_state(&f.root)?, Vec::<PathBuf>::new());
     assert_eq!(twig_state(&f.source)?, Vec::<PathBuf>::new());
