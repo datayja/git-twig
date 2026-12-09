@@ -49,7 +49,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
-      - run: npx --yes spock-cli@0.13.0 test specs/
+      - run: sudo apt-get update && sudo apt-get install -y z3
+      - name: Check and prove protocol models
+        run: |
+          spock="npx --yes spock-cli@0.14.0"
+          $spock fmt --check specs/
+          $spock check specs/
+          $spock prove specs/index_install.spock --model fixed_proof
+          $spock prove specs/staging_lifecycle.spock --model fixed_proof
+          $spock prove specs/apfs_compaction.spock --model offline
+          $spock prove specs/apfs_compaction.spock --model online
+          $spock prove specs/adopt_layout.spock --model fixed
+          $spock prove specs/adopt_layout.spock --model unbounded
       - uses: leostera/semguard@704c38fe3fa9a06b81f17b094c45a674e40afded # v0.8
         with:
           version: v0.8

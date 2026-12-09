@@ -13,13 +13,27 @@
 // `index.lock` are absent and then renaming over `index`.
 const LOCKED: Bool;
 
-type Owner = | Nobody | Twig | Git
+type Owner =
+    | Nobody
+    | Twig
+    | Git
 
-type Content = | Absent | Twigs | Gits
+type Content =
+    | Absent
+    | Twigs
+    | Gits
 
-type Step = | Start | Checked | Holding | Done | Refused
+type Step =
+    | Start
+    | Checked
+    | Holding
+    | Done
+    | Refused
 
-type Writer = | Idle | Writing | Finished
+type Writer =
+    | Idle
+    | Writing
+    | Finished
 
 struct State {
     twig: Step,
@@ -46,25 +60,43 @@ impl State {
     action twig_checks(self) -> State {
         require !LOCKED && self.twig == Start;
         if self.index != Absent || self.lock != Nobody {
-            Self { ..self, twig: Refused }
+            Self {
+                ..self,
+                twig: Refused,
+            }
         } else {
-            Self { ..self, twig: Checked }
+            Self {
+                ..self,
+                twig: Checked,
+            }
         }
     }
 
     // ...then rename the staged index over `index`, whatever is there now.
     action twig_renames(self) -> State {
         require self.twig == Checked;
-        Self { ..self, index: Twigs, twig: Done, lost: self.lost || self.index != Absent }
+        Self {
+            ..self,
+            index: Twigs,
+            twig: Done,
+            lost: self.lost || self.index != Absent,
+        }
     }
 
     // The fix: move the staged index into `index.lock` without replacing one.
     action twig_locks(self) -> State {
         require LOCKED && self.twig == Start;
         if self.lock != Nobody {
-            Self { ..self, twig: Refused }
+            Self {
+                ..self,
+                twig: Refused,
+            }
         } else {
-            Self { ..self, lock: Twig, twig: Holding }
+            Self {
+                ..self,
+                lock: Twig,
+                twig: Holding,
+            }
         }
     }
 
@@ -73,15 +105,29 @@ impl State {
     action twig_installs(self) -> State {
         require self.twig == Holding;
         if self.index != Absent {
-            Self { ..self, lock: Nobody, twig: Refused }
+            Self {
+                ..self,
+                lock: Nobody,
+                twig: Refused,
+            }
         } else {
-            Self { ..self, index: Twigs, lock: Nobody, twig: Done }
+            Self {
+                ..self,
+                index: Twigs,
+                lock: Nobody,
+                twig: Done,
+            }
         }
     }
 
     action git_locks(self) -> State {
         require self.git == Idle && self.lock == Nobody;
-        Self { ..self, lock: Git, git_read: self.index, git: Writing }
+        Self {
+            ..self,
+            lock: Git,
+            git_read: self.index,
+            git: Writing,
+        }
     }
 
     // Git writes what it derived from the index it read under its lock.
@@ -112,6 +158,14 @@ impl State {
         !self.lost
     }
 
+    fn inductive_inv(self) -> Bool {
+        self.no_lost_index()
+        && (!LOCKED || self.twig != Checked)
+        && ((self.twig == Holding) == (self.lock == Twig))
+        && ((self.git == Writing) == (self.lock == Git))
+        && (self.git != Writing || self.git_read == self.index)
+    }
+
     fn stopped(self) -> Bool {
         (self.twig == Done || self.twig == Refused) && self.git != Writing
     }
@@ -123,6 +177,15 @@ model fixed {
     next = State::next;
     invariants = [State::no_lost_index];
     terminal = State::stopped;
+}
+
+model fixed_proof {
+    const LOCKED = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_lost_index];
+    inductive = [State::inductive_inv];
+    deadlock = false;
 }
 
 // Check, then rename: a Git that locked after the check read no index, and

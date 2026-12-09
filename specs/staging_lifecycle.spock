@@ -33,7 +33,12 @@ type Phase =
     | Hooking
     | Stopped
 
-type Exit = | Running | Succeeded | Failed | Signaled | Killed
+type Exit =
+    | Running
+    | Succeeded
+    | Failed
+    | Signaled
+    | Killed
 
 struct State {
     phase: Phase,
@@ -69,18 +74,30 @@ impl State {
     }
 
     fn stop(self, exit: Exit) -> State {
-        State { ..self, phase: Stopped, exit: exit, deferring: false }
+        State {
+            ..self,
+            phase: Stopped,
+            exit: exit,
+            deferring: false,
+        }
     }
 
     // `run`: a signal that arrived while deferred removes staging, then
     // terminates by it. Nothing is registered yet, so nothing refers to it.
     fn interrupted_before_registration(self) -> State {
-        State { ..self, staging: false }.stop(Signaled)
+        State {
+            ..self,
+            staging: false,
+        }.stop(Signaled)
     }
 
     action stage(self) -> State {
         require self.running() && self.phase == Preparing;
-        Self { ..self, staging: true, phase: Prepared }
+        Self {
+            ..self,
+            staging: true,
+            phase: Prepared,
+        }
     }
 
     // Preparation finds a reason Twig cannot create natively: it removes its
@@ -91,7 +108,10 @@ impl State {
         if self.pending {
             self.interrupted_before_registration()
         } else {
-            State { ..self, staging: false }.stop(Succeeded)
+            State {
+                ..self,
+                staging: false,
+            }.stop(Succeeded)
         }
     }
 
@@ -102,27 +122,41 @@ impl State {
         if self.pending {
             self.interrupted_before_registration()
         } else {
-            Self { ..self, phase: Registering, deferring: DEFER_INSTALL }
+            Self {
+                ..self,
+                phase: Registering,
+                deferring: DEFER_INSTALL,
+            }
         }
     }
 
     action git_registers(self) -> State {
         require self.running() && self.phase == Registering;
-        Self { ..self, registered: true, phase: Installing }
+        Self {
+            ..self,
+            registered: true,
+            phase: Installing,
+        }
     }
 
     // Git refused (or was interrupted) and cleaned up after itself: nothing
     // refers to staging, so it goes. A deferred signal then terminates.
     action git_refuses(self) -> State {
         require self.running() && self.phase == Registering;
-        let cleaned = State { ..self, staging: false };
+        let cleaned = State {
+            ..self,
+            staging: false,
+        };
         if cleaned.pending { cleaned.stop(Signaled) } else { cleaned.stop(Failed) }
     }
 
     // Anything can write into the destination once Git has created it.
     action they_write(self) -> State {
         require self.registered && !self.installed && !self.theirs;
-        Self { ..self, theirs: true }
+        Self {
+            ..self,
+            theirs: true,
+        }
     }
 
     // `finish_install` checks each destination entry is absent...
@@ -131,7 +165,10 @@ impl State {
         if self.theirs {
             self.retain_partial()
         } else {
-            Self { ..self, phase: Renaming }
+            Self {
+                ..self,
+                phase: Renaming,
+            }
         }
     }
 
@@ -141,7 +178,11 @@ impl State {
         if self.theirs && EXCLUSIVE_RENAME {
             self.retain_partial()
         } else {
-            let done = State { ..self, installed: true, clobbered: self.clobbered || self.theirs };
+            let done = State {
+                ..self,
+                installed: true,
+                clobbered: self.clobbered || self.theirs,
+            };
             done.after_install()
         }
     }
@@ -155,7 +196,10 @@ impl State {
 
     // "partial worktree retained at ...; staging retained at ...".
     fn retain_partial(self) -> State {
-        State { ..self, reported: true }.stop(Failed)
+        State {
+            ..self,
+            reported: true,
+        }.stop(Failed)
     }
 
     // The worktree is complete. A signal deferred until now stops the run
@@ -163,20 +207,38 @@ impl State {
     // the shim Git runs the hook through.
     fn after_install(self) -> State {
         if self.pending {
-            State { ..self, staging: false, reported: true }.stop(Signaled)
+            State {
+                ..self,
+                staging: false,
+                reported: true,
+            }.stop(Signaled)
         } else {
-            State { ..self, phase: Hooking, deferring: DEFER_HOOK }
+            State {
+                ..self,
+                phase: Hooking,
+                deferring: DEFER_HOOK,
+            }
         }
     }
 
     fn after_hook(self) -> State {
-        if CLEAN_AFTER_INSTALL { State { ..self, staging: false } } else { self }
+        if CLEAN_AFTER_INSTALL {
+            State {
+                ..self,
+                staging: false,
+            }
+        } else {
+            self
+        }
     }
 
     action hook(self) -> State {
         require self.running() && self.phase == Hooking && !self.pending;
         any {
-            State { ..self, staging: false }.stop(Succeeded),
+            State {
+                ..self,
+                staging: false,
+            }.stop(Succeeded),
             self.after_hook().stop(Failed),
         }
     }
@@ -185,14 +247,21 @@ impl State {
     // removes staging, says the hook may still be running, and terminates.
     action stop_waiting(self) -> State {
         require self.running() && self.phase == Hooking && self.pending;
-        State { ..self, staging: false, reported: true }.stop(Signaled)
+        State {
+            ..self,
+            staging: false,
+            reported: true,
+        }.stop(Signaled)
     }
 
     // SIGHUP, SIGINT or SIGTERM: recorded while deferred, fatal otherwise.
     action signal(self) -> State {
         require self.running() && !self.pending;
         if self.deferring {
-            Self { ..self, pending: true }
+            Self {
+                ..self,
+                pending: true,
+            }
         } else {
             self.stop(Signaled)
         }
@@ -225,8 +294,10 @@ impl State {
     // half-installed worktree unless it said what it kept.
     fn no_silent_leftovers(self) -> Bool {
         (self.exit == Running || self.exit == Killed)
-            || ((!self.staging || self.reported)
-                && (!(self.registered && !self.installed) || self.reported))
+        || (
+            (!self.staging || self.reported)
+            && (!(self.registered && !self.installed) || self.reported)
+        )
     }
 
     // Installation never replaces what someone else put in the destination.
@@ -237,6 +308,24 @@ impl State {
     // A half-installed worktree keeps its staged files for inspection.
     fn partial_keeps_staging(self) -> Bool {
         !(self.registered && !self.installed && self.exit != Running) || self.staging
+    }
+
+    fn inductive_inv(self) -> Bool {
+        self.no_silent_leftovers()
+        && self.no_clobber()
+        && self.partial_keeps_staging()
+        && ((self.phase == Stopped) == (self.exit != Running))
+        && (self.exit != Running || self.deferring)
+        && (
+            (self.phase != Preparing && self.phase != Prepared && self.phase != Registering)
+            || (!self.registered && !self.installed)
+        )
+        && ((self.phase != Prepared && self.phase != Registering) || self.staging)
+        && (
+            (self.phase != Installing && self.phase != Renaming)
+            || (self.staging && self.registered && !self.installed)
+        )
+        && (self.phase != Hooking || (self.staging && self.registered && self.installed))
     }
 
     fn stopped(self) -> Bool {
@@ -252,8 +341,29 @@ model fixed {
     const DEFER_HOOK = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_silent_leftovers, State::no_clobber, State::partial_keeps_staging];
+    invariants = [
+        State::no_silent_leftovers,
+        State::no_clobber,
+        State::partial_keeps_staging,
+    ];
     terminal = State::stopped;
+}
+
+model fixed_proof {
+    const DEFER_PREPARE = true;
+    const DEFER_INSTALL = true;
+    const EXCLUSIVE_RENAME = true;
+    const CLEAN_AFTER_INSTALL = true;
+    const DEFER_HOOK = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::no_silent_leftovers,
+        State::no_clobber,
+        State::partial_keeps_staging,
+    ];
+    inductive = [State::inductive_inv];
+    deadlock = false;
 }
 
 // Signals resumed just before `git worktree add`: an interrupt during

@@ -17,11 +17,22 @@ const OFFLINE: Bool;
 // its inode and size.
 const RETIRE_CHECKS_MTIME: Bool;
 
-type Inode = | Original | Candidate
+type Inode =
+    | Original
+    | Candidate
 
-type Step = | Inspected | Swapped | Verified | Checked | Retired | Kept
+type Step =
+    | Inspected
+    | Swapped
+    | Verified
+    | Checked
+    | Retired
+    | Kept
 
-type Writer = | Idle | Open(Inode) | Closed
+type Writer =
+    | Idle
+    | Open(Inode)
+    | Closed
 
 struct State {
     step: Step,
@@ -51,9 +62,16 @@ impl State {
     action swap(self) -> State {
         require self.step == Inspected;
         if self.original_writes > 0 {
-            Self { ..self, step: Kept }
+            Self {
+                ..self,
+                step: Kept,
+            }
         } else {
-            Self { ..self, step: Swapped, at_path: Candidate }
+            Self {
+                ..self,
+                step: Swapped,
+                at_path: Candidate,
+            }
         }
     }
 
@@ -62,9 +80,15 @@ impl State {
     action verify(self) -> State {
         require self.step == Swapped;
         if self.original_writes > 0 || self.candidate_writes > 0 {
-            Self { ..self, step: Kept }
+            Self {
+                ..self,
+                step: Kept,
+            }
         } else {
-            Self { ..self, step: Verified }
+            Self {
+                ..self,
+                step: Verified,
+            }
         }
     }
 
@@ -72,9 +96,15 @@ impl State {
     action check(self) -> State {
         require self.step == Verified;
         if RETIRE_CHECKS_MTIME && self.original_writes > 0 {
-            Self { ..self, step: Kept }
+            Self {
+                ..self,
+                step: Kept,
+            }
         } else {
-            Self { ..self, step: Checked }
+            Self {
+                ..self,
+                step: Checked,
+            }
         }
     }
 
@@ -82,15 +112,24 @@ impl State {
     action retire(self) -> State {
         require self.step == Checked;
         if self.writer == Open(Original) {
-            Self { ..self, step: Kept }
+            Self {
+                ..self,
+                step: Kept,
+            }
         } else {
-            Self { ..self, step: Retired }
+            Self {
+                ..self,
+                step: Retired,
+            }
         }
     }
 
     action writer_opens(self) -> State {
         require !OFFLINE && self.writer == Idle;
-        Self { ..self, writer: Open(self.at_path) }
+        Self {
+            ..self,
+            writer: Open(self.at_path),
+        }
     }
 
     action writer_writes(self) -> State {
@@ -98,19 +137,30 @@ impl State {
         match inode {
             Original => {
                 require self.original_writes < 2;
-                Self { ..self, original_writes: self.original_writes + 1 }
+                Self {
+                    ..self,
+                    original_writes: self.original_writes + 1,
+                }
             },
             Candidate => {
                 require self.candidate_writes < 2;
-                Self { ..self, candidate_writes: self.candidate_writes + 1 }
+                Self {
+                    ..self,
+                    candidate_writes: self.candidate_writes + 1,
+                }
             },
         }
     }
 
     action writer_closes(self) -> State {
         require let Open(inode) = self.writer;
-        let late = self.late || (inode == Original && self.original_writes > 0 && self.step == Checked);
-        Self { ..self, writer: Closed, late: late }
+        let late = self.late
+        || (inode == Original && self.original_writes > 0 && self.step == Checked);
+        Self {
+            ..self,
+            writer: Closed,
+            late: late,
+        }
     }
 
     action next(self) -> State {
@@ -143,6 +193,25 @@ impl State {
     fn path_never_empty(self) -> Bool {
         self.at_path == Original || self.at_path == Candidate
     }
+
+    fn offline_inductive(self) -> Bool {
+        self.no_lost_write()
+        && self.only_racing_writes_lost()
+        && self.path_never_empty()
+        && self.writer == Idle
+        && self.original_writes == 0
+    }
+
+    fn online_inductive(self) -> Bool {
+        self.only_racing_writes_lost()
+        && self.path_never_empty()
+        && (self.step == Inspected || self.step == Kept || self.at_path == Candidate)
+        && (self.step != Retired || self.writer != Open(Original))
+        && (
+            self.step != Checked || self.original_writes == 0 || self.writer == Open(Original)
+            || self.late
+        )
+    }
 }
 
 model offline {
@@ -150,14 +219,23 @@ model offline {
     const RETIRE_CHECKS_MTIME = true;
     init = State::init;
     next = State::next;
-    invariants = [State::no_lost_write, State::only_racing_writes_lost, State::path_never_empty];
+    invariants = [
+        State::no_lost_write,
+        State::only_racing_writes_lost,
+        State::path_never_empty,
+    ];
+    inductive = [State::offline_inductive];
     deadlock = false;
 }
 
 model online {
     ..offline;
     const OFFLINE = false;
-    invariants = [State::only_racing_writes_lost, State::path_never_empty];
+    invariants = [
+        State::only_racing_writes_lost,
+        State::path_never_empty,
+    ];
+    inductive = [State::online_inductive];
 }
 
 // Why `--offline` is required: a writer can still lose a write in the
@@ -165,6 +243,7 @@ model online {
 model online_loses_racing_writes {
     ..online;
     invariants = [State::no_lost_write];
+    inductive = [];
     expect = invariant(State::no_lost_write);
 }
 
@@ -174,5 +253,6 @@ model size_only_retirement_check_bug {
     ..online;
     const RETIRE_CHECKS_MTIME = false;
     invariants = [State::only_racing_writes_lost];
+    inductive = [];
     expect = invariant(State::only_racing_writes_lost);
 }
