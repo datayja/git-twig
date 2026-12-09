@@ -6,6 +6,13 @@ describe changes from this baseline after they are implemented and verified.
 
 ## Unreleased
 
+## [0.9.0] — 2026-12-09
+
+`git twig new --no-track -b ...` and `--track -b ...` now stay on the native
+copy-on-write path, the npm package works across repeated runs under `pnpm`
+without build scripts, and every protocol model in `specs/` now passes
+inductive proofs in `spock 0.14`.
+
 ### Changed
 
 - `git twig new --no-track -b <branch> <path> [<commit>]` and the same form with
@@ -14,6 +21,9 @@ describe changes from this baseline after they are implemented and verified.
   upstream is what `git worktree add` leaves. The flag must come before `-b`;
   after the branch name, or with `--detach` (which Git refuses), creation
   delegates as before. Issue #18 (datayja).
+- Protocol models in `specs/` now target `spock 0.14` and include inductive
+  proofs verified with `spock prove` in CI (including an unbounded layout
+  adoption proof across arbitrary checkout counts).
 
 ### Fixed
 
@@ -479,6 +489,7 @@ not included.
 - JSON listing, commit/integration queues and re-sharing existing worktrees are
   not available in this release. macOS binaries are not signed or notarized.
 
+[0.9.0]: https://github.com/leostera/git-twig/releases/tag/v0.9.0
 [0.8.0]: https://github.com/leostera/git-twig/releases/tag/v0.8.0
 [0.7.0]: https://github.com/leostera/git-twig/releases/tag/v0.7.0
 [0.6.0]: https://github.com/leostera/git-twig/releases/tag/v0.6.0
