@@ -79,7 +79,7 @@ fn run_request(cwd: &Path, args: &[OsString], staging: &mut staging::Staging) ->
         }
     } else if args.first().is_some_and(|arg| arg == "add") {
         trace(
-            "stock Git: creation options require Git; native creation supports -b or --detach, a destination, and an optional revision",
+            "stock Git: creation options require Git; native creation supports -b (after --track or --no-track) or --detach, a destination, and an optional revision",
         );
     }
     stock(cwd, args)
@@ -119,7 +119,11 @@ impl AddRequest {
         }
         let mut index = 1;
         let mut branch = None;
-        let detach = matches!(args.get(index)?.to_str(), Some("--detach" | "-d"));
+        // Git creates the branch from these arguments, so it applies the flag itself.
+        let track = matches!(args.get(index)?.to_str(), Some("--track" | "--no-track"));
+        index += usize::from(track);
+        // With --detach Git refuses a tracking flag: leave that refusal to Git.
+        let detach = !track && matches!(args.get(index)?.to_str(), Some("--detach" | "-d"));
         if args.get(index)? == "-b" {
             let name = args.get(index + 1)?;
             if name.is_empty() || name.to_string_lossy().starts_with('-') {
@@ -784,6 +788,8 @@ mod tests {
         assert!(parse(&["add", "-b", "feature", "../feature"]));
         assert!(parse(&["add", "--detach", "../feature", "HEAD"]));
         assert!(parse(&["add", "-d", "../feature", "HEAD~1"]));
+        assert!(parse(&["add", "--no-track", "-b", "a", "b", "origin/main"]));
+        assert!(parse(&["add", "--track", "-b", "a", "b", "origin/main"]));
         for words in [
             vec!["add"],
             vec!["add", "-b"],
@@ -791,6 +797,10 @@ mod tests {
             vec!["add", "-b", "a", "b", "HEAD", "extra"],
             vec!["list"],
             vec!["add", "-b", "a", "--help"],
+            vec!["add", "--no-track"],
+            vec!["add", "--no-track", "--detach", "b"],
+            vec!["add", "--no-track", "--track", "-b", "a", "b"],
+            vec!["add", "-b", "a", "--no-track", "b"],
         ] {
             assert!(!parse(&words));
         }

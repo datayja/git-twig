@@ -51,9 +51,11 @@ git twig remove ../feat-x
 
 `git twig new` takes the same arguments as `git worktree add`, and the result
 is a normal worktree: Git, editors and build tools see nothing unusual. Local
-changes and ignored files are not copied, just as with Git. Run `git twig -h`
-for every command. On Windows, use `-h`: `--help` asks Git for HTML docs it
-doesn't ship.
+changes and ignored files are not copied, just as with Git. A branch created
+from a remote branch tracks it, also as with Git: put `--no-track` before `-b`
+(`git twig new --no-track -b feat/x ../feat-x origin/main`) to leave the new
+branch without an upstream. Run `git twig -h` for every command. On Windows,
+use `-h`: `--help` asks Git for HTML docs it doesn't ship.
 
 For coding agents, `git twig skill` prints a skill to give your agent. It tells
 the agent to pick the right checkout, branch and location, to create worktrees

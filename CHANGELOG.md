@@ -6,6 +6,15 @@ describe changes from this baseline after they are implemented and verified.
 
 ## Unreleased
 
+### Changed
+
+- `git twig new --no-track -b <branch> <path> [<commit>]` and the same form with
+  `--track` now use native CoW; before, either flag delegated the whole creation
+  to stock Git. Git still creates the branch and applies the flag, so the
+  upstream is what `git worktree add` leaves. The flag must come before `-b`;
+  after the branch name, or with `--detach` (which Git refuses), creation
+  delegates as before.
+
 ## [0.8.0] — 2026-12-08
 
 The `git-twig` npm package now publishes directly from the GitHub Actions

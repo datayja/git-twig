@@ -40,12 +40,14 @@ const NEW: &str = "Usage: git twig new [<git-worktree options>] <path> [<commit>
   -b <branch>       Create a new branch
   -B <branch>       Create or reset a branch (delegates to Git)
   -d, --detach      Create a detached worktree
+  --[no-]track      Before -b: set or skip the new branch's upstream
   -f, --force       Override Git's safety checks (delegates to Git)
   --no-checkout     Register without checking out files (delegates to Git)
   --lock           Lock the new worktree (delegates to Git)
   --reason <text>  Explain the lock
 
 Native CoW: use -b <branch> or --detach with the requested revision.
+A branch created from a remote branch tracks it; --no-track -b <branch> does not.
 Nearby worktrees can supply matching files. Unsupported options use stock Git.
 Never overwrite an existing destination.
 

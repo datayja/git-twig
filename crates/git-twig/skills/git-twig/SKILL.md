@@ -103,7 +103,12 @@ git twig new --detach ../experiment HEAD
 ```
 
 Use an explicit `-b` or `--detach` to enable the CoW path; `-B`, `--force`,
-`--no-checkout`, `--lock` and other Git options use stock Git. If the requested
+`--no-checkout`, `--lock` and other Git options use stock Git. As with Git, a
+branch created from a remote branch such as `origin/main` tracks it, so a bare
+`git push` or `git pull` there aims at the base branch. For a task branch, put
+`--no-track` before `-b` (`git twig new --no-track -b feat/x ../feat-x
+origin/main`); it keeps the CoW path in releases after v0.8.0 and uses stock Git
+in earlier ones. If the requested
 revision moves while Twig verifies files, `--detach` keeps the verified commit and
 `-b` uses stock Git, so check the resulting `HEAD`. Choose a new destination;
 never overwrite an existing directory. Run tests and make commits in the new

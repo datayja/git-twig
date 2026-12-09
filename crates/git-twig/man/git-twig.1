@@ -18,10 +18,12 @@ Drive volumes. Other requests use
 Git's worktree implementation, without inheriting local or ignored files.
 .SH COMMANDS
 .TP
-.B new [-b branch | --detach] path [commit]
+.B new [[--track | --no-track] -b branch | --detach] path [commit]
 Create a worktree. With a previously adopted root, new -b branch alone selects
 root/branch (branch slashes become hyphens). Explicit paths keep Git semantics. Since v0.5.0, Twig can select a nearby donor worktree for
 other commits; matching files are verified clones and Git writes the rest.
+As with Git, a branch created from a remote branch tracks it; --no-track before
+-b leaves it without an upstream, and --track sets one from a local branch.
 Unsupported options delegate to Git.
 .TP
 .B adopt [--dry-run] [--yes] [--compact [--offline] | --move-only] [--worktrees-dir=root] [worktree]

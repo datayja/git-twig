@@ -577,6 +577,26 @@ fn native_forms_match_git() -> Result<()> {
             Native,
         ),
         case(
+            "--no-track -b from a remote branch",
+            &["--no-track", "-b", "x", "../w", "origin/main"],
+            Native,
+        ),
+        case(
+            "--track -b from a remote branch",
+            &["--track", "-b", "x", "../w", "origin/main"],
+            Native,
+        ),
+        case(
+            "--track -b from a local branch",
+            &["--track", "-b", "x", "../w", "main"],
+            Native,
+        ),
+        case(
+            "--track -b from a commit (Git refuses)",
+            &["--track", "-b", "x", "../w", "{sha}"],
+            Native,
+        ),
+        case(
             "-b from an older branch",
             &["-b", "x", "../w", "existing"],
             Native,
@@ -869,13 +889,13 @@ fn delegated_forms_match_git() -> Result<()> {
             Stock,
         ),
         case(
-            "--no-track",
-            &["--no-track", "-b", "x", "../w", "origin/main"],
+            "-b BR --no-track (the flag after the branch)",
+            &["-b", "x", "--no-track", "../w", "origin/main"],
             Stock,
         ),
         case(
-            "--track",
-            &["--track", "-b", "x", "../w", "origin/main"],
+            "--no-track --detach",
+            &["--no-track", "--detach", "../w", "origin/main"],
             Stock,
         ),
         case(
