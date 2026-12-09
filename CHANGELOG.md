@@ -13,7 +13,16 @@ describe changes from this baseline after they are implemented and verified.
   to stock Git. Git still creates the branch and applies the flag, so the
   upstream is what `git worktree add` leaves. The flag must come before `-b`;
   after the branch name, or with `--detach` (which Git refuses), creation
-  delegates as before.
+  delegates as before. Issue #18 (datayja).
+
+### Fixed
+
+- The `git-twig` npm package no longer replaces `bin/git-twig.js` with the
+  native binary on install or first run, and no longer runs a `postinstall`
+  script. `pnpm` bakes `node bin/git-twig.js` into its shim at install time,
+  so overwriting the launcher broke every run after the first. The launcher now
+  always spawns the bundled platform binary through Node and is never mutated.
+  Issue #17 (nunnsy).
 
 ## [0.8.0] — 2026-12-08
 
