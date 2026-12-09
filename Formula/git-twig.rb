@@ -1,7 +1,7 @@
 class GitTwig < Formula
   desc "Lightweight Git worktrees using native copy-on-write files"
   homepage "https://github.com/leostera/git-twig"
-  version "0.8.0"
+  version "0.9.0"
   license "MIT"
   head "https://github.com/leostera/git-twig.git", branch: "main"
 
@@ -10,23 +10,23 @@ class GitTwig < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/leostera/git-twig/releases/download/v0.8.0/git-twig-v0.8.0-aarch64-apple-darwin.tar.gz"
-      sha256 "578a91eddbcb2ff8dc68c754adbdb4a578aa98049e200ff882fbde6a46b4c982"
+      url "https://github.com/leostera/git-twig/releases/download/v0.9.0/git-twig-v0.9.0-aarch64-apple-darwin.tar.gz"
+      sha256 "0aef6cbbe3407221126dfda84d26166f9ccdf71cff9bd2a020df15ba8a465d91"
     end
     on_intel do
-      url "https://github.com/leostera/git-twig/releases/download/v0.8.0/git-twig-v0.8.0-x86_64-apple-darwin.tar.gz"
-      sha256 "cdc988e5fe9633fc64d402a7735fc8f7b655973cd4d7cc9236844dd09c27a229"
+      url "https://github.com/leostera/git-twig/releases/download/v0.9.0/git-twig-v0.9.0-x86_64-apple-darwin.tar.gz"
+      sha256 "63b1339629030d001dffb747d8a5b96a4d1f57ef29e56682ea564eccaebca126"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/leostera/git-twig/releases/download/v0.8.0/git-twig-v0.8.0-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "aa5ba25594ec10469d4019b8a951508d7f5c0b1f82d562e871afe662afc06639"
+      url "https://github.com/leostera/git-twig/releases/download/v0.9.0/git-twig-v0.9.0-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "261e7d97e26ecdf04cb34cfb2d1de0f7442cb2791a9fbba1b2a82453b77025fa"
     end
     on_arm do
-      url "https://github.com/leostera/git-twig/releases/download/v0.8.0/git-twig-v0.8.0-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "8d6ab85192569a3c72be2a348dda72c925fcd4869585009c322f5dd0573d1872"
+      url "https://github.com/leostera/git-twig/releases/download/v0.9.0/git-twig-v0.9.0-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "0ed537bd996b04e0c8c96c20946d5b81c50886cf056b41a2789d5ce3229e487b"
     end
   end
 

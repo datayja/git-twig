@@ -1,5 +1,5 @@
 {
-    "version": "0.8.0",
+    "version": "0.9.0",
     "description": "Lightweight Git worktrees using native copy-on-write files",
     "homepage": "https://github.com/leostera/git-twig",
     "license": "MIT",
@@ -9,8 +9,8 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://github.com/leostera/git-twig/releases/download/v0.8.0/git-twig-v0.8.0-x86_64-pc-windows-msvc.zip",
-            "hash": "f7b3f5313820a8af835ab4871f26b0b5f3de86703f866ec15028fb9e685242b8"
+            "url": "https://github.com/leostera/git-twig/releases/download/v0.9.0/git-twig-v0.9.0-x86_64-pc-windows-msvc.zip",
+            "hash": "950250ef34cd8121873f2ce0bb7134613a37f53a22e69c72ac83fe2e22d40d6c"
         }
     },
     "bin": "git-twig.exe"
