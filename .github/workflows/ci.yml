@@ -52,7 +52,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y z3
       - name: Check and prove protocol models
         run: |
-          npm install -g spock-cli@0.14.0
+          npm install -g spock-cli@0.15.0
           spock fmt --check specs/
           spock check specs/
           spock prove specs/index_install.spock --model fixed_proof
